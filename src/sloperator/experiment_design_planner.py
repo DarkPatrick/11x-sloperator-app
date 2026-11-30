@@ -261,6 +261,18 @@ class InvalidDesignResult(ValueError):
     """The agent returned an unexpected preparation or review result."""
 
 
+class ReportedTaskFailure(Exception):
+    """A task failed for a reason already reported to its owner, so the run can move on."""
+
+
+class DesignTaskFailed(InvalidDesignResult, ReportedTaskFailure):
+    """The agent stopped on a problem with the selected task itself and reported it."""
+
+
+# Tasks one scheduled run may try after earlier ones failed; epic-setup skips are not counted.
+MAX_TASK_ATTEMPTS = 5
+
+
 def parse_preparation_result(text: str) -> tuple[str, str] | None:
     """Extract one unambiguous terminal result despite surrounding agent prose."""
     stripped = text.strip()
@@ -443,13 +455,23 @@ async def run_once(
     settings: Settings,
     selector: Callable[[Settings], Awaitable[DesignCandidate | None]] | None = None,
 ) -> str | None:
-    """Run preparation, stay silent on no-op, then run independent review."""
-    selected = await select_with_project_page(
+    """Run preparation, stay silent on no-op, then run independent review.
+
+    A task the agents stop on and report moves the run on to the next eligible task.
+    """
+    return await run_task_queue(
         client, settings, selector or select_from_jira, FAILURE_PREFIX, "experiment-design",
         publish_failure,
+        lambda selected: run_selected(client, agent, settings, selected),
     )
-    if selected is None:
-        return None
+
+
+async def run_selected(
+    client: AsyncWebClient,
+    agent: AgentSubmitter,
+    settings: Settings,
+    selected: DesignCandidate,
+) -> str:
     start_run = await agent.execute_once(
         start_prompt(selected), settings.experiment_design_timeout_seconds,
         job_name="experiment-design-reviewer",
@@ -459,6 +481,10 @@ async def run_once(
     )
     started = started_candidate(start_run.text)
     if started is None:
+        failure = start_run.text.strip()
+        if failure.startswith(FAILURE_PREFIX):
+            await publish_failure(client, settings, task_failure(failure, selected.task_key))
+            raise DesignTaskFailed(failure)
         raise InvalidDesignResult(start_run.text)
     if (started.task_key, started.epic_key, started.pitch_key) != (
         selected.task_key, selected.epic_key, selected.pitch_key
@@ -485,6 +511,7 @@ async def run_preparation(
     except InvalidDesignResult as error:
         if str(error).startswith(FAILURE_PREFIX):
             await publish_failure(client, settings, task_failure(str(error), selected.task_key))
+            raise DesignTaskFailed(str(error)) from error
         raise
     if prepared is None:
         raise InvalidDesignResult("Preparation agent contradicted deterministic selection")
@@ -510,13 +537,16 @@ async def select_with_project_page(
     failure_prefix: str,
     job: str,
     report: Callable[[AsyncWebClient, Settings, str], Awaitable[None]],
+    skipped_epics: set[str] | None = None,
 ) -> DesignCandidate | None:
     """Select the next task whose epic resolves to one project page.
 
     An epic-setup problem is the epic author's to fix: report it with their mention, then move on
     to the next eligible task instead of ending the run. Anything else still stops the run.
+    ``skipped_epics`` is shared with the caller, which adds epics whose task failed later.
     """
-    skipped_epics: set[str] = set()
+    if skipped_epics is None:
+        skipped_epics = set()
     while True:
         selected = await choose(settings, excluded_epic_keys=frozenset(skipped_epics))
         if selected is None:
@@ -541,6 +571,41 @@ async def select_with_project_page(
         except SelectionError as error:
             await report(client, settings, f"{failure_prefix} {selected.task_key}: {error}")
             raise
+
+
+async def run_task_queue(
+    client: AsyncWebClient,
+    settings: Settings,
+    choose: Callable[..., Awaitable[DesignCandidate | None]],
+    failure_prefix: str,
+    job: str,
+    report: Callable[[AsyncWebClient, Settings, str], Awaitable[None]],
+    attempt: Callable[[DesignCandidate], Awaitable[str]],
+) -> str | None:
+    """Work the queue oldest-first until one task completes or none is left.
+
+    A task whose agent stopped on a reported problem (badly filled task, page already written by
+    someone else, missing data) is excluded with its epic and the next eligible task is taken, so
+    one bad task does not waste the day's run. Any other error still stops the run.
+    """
+    skipped_epics: set[str] = set()
+    for attempt_number in range(1, MAX_TASK_ATTEMPTS + 1):
+        selected = await select_with_project_page(
+            client, settings, choose, failure_prefix, job, report, skipped_epics
+        )
+        if selected is None:
+            return None
+        try:
+            return await attempt(selected)
+        except ReportedTaskFailure:
+            if attempt_number == MAX_TASK_ATTEMPTS:
+                raise
+            skipped_epics.add(selected.epic_key)
+            LOGGER.info(
+                "%s task %s failed and was reported; looking for the next task",
+                job, selected.task_key,
+            )
+    raise AssertionError("unreachable")
 
 
 async def resolve_selected_project_page(settings: Settings, selected: DesignCandidate) -> str:

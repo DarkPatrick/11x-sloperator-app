@@ -229,3 +229,47 @@ def test_all_agent_phases_use_issue_checks_and_scheduler_context(kind: str) -> N
         assert "AUTOMATED RESPONSE STYLE" in prompt
     for prompt in prompts[:2]:
         assert CANDIDATE.to_json() in prompt
+
+
+async def test_failed_analytics_task_moves_on_to_the_next(monkeypatch) -> None:
+    from dataclasses import replace
+
+    failed = replace(CANDIDATE, task_key="UMN-14643", epic_key="UMN-14639", pitch_key="UMN-14642")
+    monkeypatch.setattr(
+        "sloperator.experiment_analytics_planner.select_from_jira",
+        AsyncMock(return_value=CANDIDATE),
+    )
+    monkeypatch.setattr(
+        "sloperator.automation_failure.epic_author_mention", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr("sloperator.automation_failure.release_task", AsyncMock(return_value=None))
+    notification = (
+        "<@UONE> [UMN-13002](https://mu--se.atlassian.net/browse/UMN-13002) — "
+        "analytics specification is ready. Please check."
+    )
+    texts = [
+        "EXPERIMENT_TASK_STARTED: UMN-14643 | UMN-14639 | UMN-14642",
+        "Experiment analytics automation failed: the design section is empty",
+        "EXPERIMENT_TASK_STARTED: UMN-13002 | UMN-13000 | UMN-13001",
+        "ANALYTICS_PREPARED: UMN-13002 | UMN-13000",
+        notification,
+    ]
+    agent = SimpleNamespace(
+        execute_once=AsyncMock(
+            side_effect=[HeadlessAgentRun("claude", "opus", "s", text) for text in texts]
+        ),
+        attach_session=AsyncMock(),
+    )
+    client = SimpleNamespace(
+        chat_postMessage=AsyncMock(return_value={"channel": "CANALYTICS", "ts": "1.1"})
+    )
+    settings = Settings(
+        slack_user_id="UOWNER", bot_token="xoxb-test", app_token="xapp-test",
+        experiment_analytics_channel="CANALYTICS",
+    )
+    selector = AsyncMock(side_effect=[failed, CANDIDATE])
+
+    assert await run_once(client, agent, settings, selector) == notification
+    assert selector.await_args_list[1].kwargs == {"excluded_epic_keys": frozenset({"UMN-14639"})}
+    first_post = client.chat_postMessage.await_args_list[0].kwargs["markdown_text"]
+    assert "UMN-14643" in first_post and "design section is empty" in first_post

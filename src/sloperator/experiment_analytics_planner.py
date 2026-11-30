@@ -23,8 +23,9 @@ from sloperator.config import Settings
 from sloperator.experiment_agent_tools import agent_instructions
 from sloperator.experiment_design_planner import (
     AgentSubmitter,
+    ReportedTaskFailure,
     next_run_at,
-    select_with_project_page,
+    run_task_queue,
 )
 from sloperator.experiment_design_selector import (
     ANALYTICS_TITLE,
@@ -227,6 +228,10 @@ class InvalidAnalyticsResult(ValueError):
     """The analytics agent returned an unsafe or ambiguous terminal result."""
 
 
+class AnalyticsTaskFailed(InvalidAnalyticsResult, ReportedTaskFailure):
+    """The agent stopped on a problem with the selected task itself and reported it."""
+
+
 def parse_preparation_result(text: str) -> tuple[str, str] | None:
     stripped = text.strip()
     prepared = {(m.group("task"), m.group("epic")) for m in PREPARED_RE.finditer(stripped)}
@@ -394,12 +399,20 @@ async def run_once(
     settings: Settings,
     selector: Callable[[Settings], Awaitable[DesignCandidate | None]] | None = None,
 ) -> str | None:
-    selected = await select_with_project_page(
+    """Prepare and review one task; a reported task failure moves on to the next task."""
+    return await run_task_queue(
         client, settings, selector or select_from_jira, FAILURE_PREFIX, "experiment-analytics",
         publish_failure,
+        lambda selected: run_selected(client, agent, settings, selected),
     )
-    if selected is None:
-        return None
+
+
+async def run_selected(
+    client: AsyncWebClient,
+    agent: AgentSubmitter,
+    settings: Settings,
+    selected: DesignCandidate,
+) -> str:
     start_run = await agent.execute_once(
         start_prompt(selected), settings.experiment_analytics_timeout_seconds,
         job_name="experiment-analytics-reviewer",
@@ -407,6 +420,10 @@ async def run_once(
     )
     started = started_candidate(start_run.text)
     if started is None:
+        failure = start_run.text.strip()
+        if failure.startswith(FAILURE_PREFIX):
+            await publish_failure(client, settings, task_failure(failure, selected.task_key))
+            raise AnalyticsTaskFailed(failure)
         raise InvalidAnalyticsResult(start_run.text)
     if (started.task_key, started.epic_key, started.pitch_key) != (selected.task_key, selected.epic_key, selected.pitch_key):
         raise InvalidAnalyticsResult("Reviewer start does not match deterministic selection")
@@ -431,6 +448,7 @@ async def run_preparation(
     except InvalidAnalyticsResult as error:
         if str(error).startswith(FAILURE_PREFIX):
             await publish_failure(client, settings, task_failure(str(error), selected.task_key))
+            raise AnalyticsTaskFailed(str(error)) from error
         raise
     if prepared is None:
         raise InvalidAnalyticsResult("Preparation agent contradicted deterministic selection")

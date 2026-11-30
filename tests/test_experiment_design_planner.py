@@ -266,6 +266,105 @@ async def test_epic_setup_failure_moves_on_to_the_next_task(monkeypatch) -> None
     assert "UMN-12312" in agent.execute_once.await_args.args[0]
 
 
+async def test_failed_task_is_reported_and_the_run_moves_on_to_the_next(monkeypatch) -> None:
+    from dataclasses import replace
+
+    failed = replace(SELECTED, task_key="UMN-13943", epic_key="UMN-13941", pitch_key="UMN-13942")
+    blocked = replace(SELECTED, task_key="UMN-14603", epic_key="UMN-14599", pitch_key="UMN-14604")
+    monkeypatch.setattr(
+        "sloperator.experiment_design_planner.select_from_jira", AsyncMock(return_value=SELECTED)
+    )
+    monkeypatch.setattr(
+        "sloperator.automation_failure.epic_author_mention", AsyncMock(return_value=None)
+    )
+    release = AsyncMock(return_value="To Do")
+    monkeypatch.setattr("sloperator.automation_failure.release_task", release)
+    notification = (
+        "<@UONE> [UMN-12312](https://mu--se.atlassian.net/browse/UMN-12312) — "
+        "Reach & Impact and Experiment design are ready. Please check."
+    )
+
+    def run(text: str) -> HeadlessAgentRun:
+        return HeadlessAgentRun("claude", "opus", "session", text)
+
+    agent = SimpleNamespace(
+        execute_once=AsyncMock(side_effect=[
+            run("EXPERIMENT_TASK_STARTED: UMN-13943 | UMN-13941 | UMN-13942"),
+            run("Experiment design automation failed: page already written by someone else"),
+            run("Experiment design automation failed: the pitch has no copy to size"),
+            run("EXPERIMENT_TASK_STARTED: UMN-12312 | UMN-12310 | UMN-12311"),
+            run("DESIGN_PREPARED: UMN-12312 | UMN-12310"),
+            run(notification),
+        ]),
+        attach_session=AsyncMock(),
+    )
+    client = SimpleNamespace(
+        chat_postMessage=AsyncMock(return_value={"channel": "CDESIGN", "ts": "100.1"})
+    )
+    settings = Settings(
+        slack_user_id="UOWNER", bot_token="xoxb-test", app_token="xapp-test",
+        experiment_design_channel="CDESIGN",
+    )
+    selector = AsyncMock(side_effect=[failed, blocked, SELECTED])
+
+    assert await run_once(client, agent, settings, selector) == notification
+
+    assert [call.kwargs for call in selector.await_args_list] == [
+        {"excluded_epic_keys": frozenset()},
+        {"excluded_epic_keys": frozenset({"UMN-13941"})},
+        {"excluded_epic_keys": frozenset({"UMN-13941", "UMN-14599"})},
+    ]
+    # The preparation failure and the start failure each reached Slack and released their task.
+    posts = [call.kwargs["markdown_text"] for call in client.chat_postMessage.await_args_list]
+    assert "UMN-13943" in posts[0] and "someone else" in posts[0]
+    assert "UMN-14603" in posts[1] and "no copy" in posts[1]
+    assert posts[2] == notification
+    assert [call.args[1] for call in release.await_args_list] == ["UMN-13943", "UMN-14603"]
+
+
+async def test_an_agent_or_protocol_error_still_stops_the_run() -> None:
+    selector = AsyncMock(side_effect=[SELECTED, SELECTED])
+    agent = SimpleNamespace(
+        execute_once=AsyncMock(return_value=HeadlessAgentRun("claude", "opus", "s", "garbage")),
+        attach_session=AsyncMock(),
+    )
+    client = SimpleNamespace(chat_postMessage=AsyncMock())
+    settings = Settings(slack_user_id="UOWNER", bot_token="xoxb-test", app_token="xapp-test")
+
+    with pytest.raises(InvalidDesignResult, match="garbage"):
+        await run_once(client, agent, settings, selector)
+
+    assert selector.await_count == 1
+    client.chat_postMessage.assert_not_awaited()
+
+
+async def test_task_attempts_are_capped_per_run(monkeypatch) -> None:
+    from dataclasses import replace
+
+    from sloperator.experiment_design_planner import MAX_TASK_ATTEMPTS, DesignTaskFailed
+
+    monkeypatch.setattr(
+        "sloperator.automation_failure.epic_author_mention", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr("sloperator.automation_failure.release_task", AsyncMock(return_value=None))
+    candidates = [replace(SELECTED, epic_key=f"UMN-{n}") for n in range(100, 110)]
+    selector = AsyncMock(side_effect=candidates)
+    agent = SimpleNamespace(
+        execute_once=AsyncMock(return_value=HeadlessAgentRun(
+            "claude", "opus", "s", "Experiment design automation failed: bad task"
+        )),
+        attach_session=AsyncMock(),
+    )
+    client = SimpleNamespace(chat_postMessage=AsyncMock())
+    settings = Settings(slack_user_id="UOWNER", bot_token="xoxb-test", app_token="xapp-test")
+
+    with pytest.raises(DesignTaskFailed):
+        await run_once(client, agent, settings, selector)
+
+    assert selector.await_count == MAX_TASK_ATTEMPTS
+    assert client.chat_postMessage.await_count == MAX_TASK_ATTEMPTS
+
+
 def test_link_jira_keys_embeds_links_once() -> None:
     from sloperator.automation_failure import link_jira_keys
 

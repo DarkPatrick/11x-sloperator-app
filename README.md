@@ -271,10 +271,11 @@ recovery of interrupted agent runs. Each loop logs its usual `Next ... scheduled
 when it starts. The loops are the experiment finalizer (UGM, 12:00), the CRM finalizer (14:00),
 the experiment design planner and the
 experiment analytics planner. They also include the Jira task automation hourly launcher and
-ten-minute poll, the automation error audit, the daily activity digest, the skill docs sync and
-the MySQL docs sync. The `*_ENABLED` settings still decide whether a loop is created. The Slack
-archive sync loop and the VPN monitor still start after the recovery and the initial archive
-sync, and `Sloperator started` is still logged last.
+ten-minute poll, the automation error audit, the daily activity digest, the skill docs sync,
+the MySQL docs sync and the weekly agent cost trend report. The `*_ENABLED` settings still
+decide whether a loop is created; the agent cost trend report has none and is switched off only
+by its admin cron toggle. The Slack archive sync loop and the VPN monitor still start after the
+recovery and the initial archive sync, and `Sloperator started` is still logged last.
 
 Recovery gate. At startup the service notes, per job, which of the job's scheduled agent runs
 are unfinished. It uses the job's `run_job_names` from `scheduled_jobs.py`, and for the finalizers
@@ -283,8 +284,9 @@ those runs are finished. It re-checks about once a minute and logs `Scheduled <j
 for the recovery of its interrupted run(s): ...` once. The gate opens for every job when the
 recovery finishes. Runs started after startup never hold it.
 
-Slots and catch-up. Eight jobs run on a daily or weekly schedule: the two finalizers (UGM and
-CRM), the two planners, the audit, the digest and the two docs syncs. Each of their scheduled times (a slot)
+Slots and catch-up. Nine jobs run on a daily or weekly schedule: the two finalizers (UGM and
+CRM), the two planners, the audit, the digest, the two docs syncs and the agent cost trend
+report. Each of their scheduled times (a slot)
 fires at most once. A slot missed while the service was down, still starting, or held by the
 gate fires once after startup, provided it is still inside the catch-up window. The window is at
 most 6 hours old and the same calendar day in the job's own timezone. Only the most recent

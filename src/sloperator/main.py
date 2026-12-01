@@ -151,6 +151,8 @@ from sloperator.scheduled_jobs import (
     EMBEDDED_SCHEDULED_JOBS_BY_JOB_NAME,
 )
 from sloperator.scheduler_catchup import RecoveryGate, SlotRunner
+from sloperator.agent_cost_trend import cancel_task as cancel_agent_cost_trend
+from sloperator.agent_cost_trend import run_weekly as run_weekly_agent_cost_trend
 from sloperator.mysql_docs_sync import cancel_task as cancel_mysql_docs_sync
 from sloperator.mysql_docs_sync import run_weekly as run_weekly_mysql_docs_sync
 from sloperator.skill_docs_sync import cancel_task as cancel_skill_docs_sync
@@ -207,6 +209,7 @@ async def serve(settings: Settings) -> None:
     activity_digest_job = EMBEDDED_SCHEDULED_JOBS_BY_JOB_NAME["daily-activity-digest"]
     skill_docs_job = EMBEDDED_SCHEDULED_JOBS_BY_JOB_NAME["skill-docs-sync"]
     mysql_docs_job = EMBEDDED_SCHEDULED_JOBS_BY_JOB_NAME["mysql-docs-sync"]
+    agent_cost_trend_job = EMBEDDED_SCHEDULED_JOBS_BY_JOB_NAME["agent-cost-trend"]
     code_task_job = EMBEDDED_SCHEDULED_JOBS_BY_JOB_NAME["jira-code-tasks"]
     subscription_flow_responder = SubscriptionFlowResponder(settings, store, orchestrator)
     payment_layer_responder = PaymentLayerResponder(settings, store, orchestrator)
@@ -314,6 +317,7 @@ async def serve(settings: Settings) -> None:
     daily_activity_digest_task: asyncio.Task[None] | None = None
     skill_docs_sync_task: asyncio.Task[None] | None = None
     mysql_docs_sync_task: asyncio.Task[None] | None = None
+    agent_cost_trend_task: asyncio.Task[None] | None = None
     loop = asyncio.get_running_loop()
 
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -496,6 +500,17 @@ async def serve(settings: Settings) -> None:
                 slots=slot_runner("mysql-docs-sync"),
             ),
             name="weekly-mysql-docs-sync",
+        )
+        agent_cost_trend_task = asyncio.create_task(
+            run_weekly_agent_cost_trend(
+                app.client,
+                settings,
+                lambda: not automation_controls.disabled(
+                    "crons", agent_cost_trend_job.display_name
+                ),
+                slots=slot_runner("agent-cost-trend"),
+            ),
+            name="weekly-agent-cost-trend",
         )
         await orchestrator.resume_interrupted(app.client)
         abandoned_runs = await asyncio.to_thread(store.abandon_stale_scheduled_agent_runs)
@@ -848,6 +863,7 @@ async def serve(settings: Settings) -> None:
         await cancel_daily_activity_digest(daily_activity_digest_task)
         await cancel_skill_docs_sync(skill_docs_sync_task)
         await cancel_mysql_docs_sync(mysql_docs_sync_task)
+        await cancel_agent_cost_trend(agent_cost_trend_task)
         await orchestrator.close()
         await slack_handler.close_async()  # type: ignore[no-untyped-call]
         await runner.cleanup()

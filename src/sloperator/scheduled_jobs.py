@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from sloperator import agent_cost_trend
 from sloperator.automation_error_audit import AUDIT_PROMPT, HOUR, TIMEZONE
 from sloperator.config import Settings
 from sloperator.crm_finalizer import (
@@ -228,6 +229,22 @@ EMBEDDED_SCHEDULED_JOBS = (
             "Weekly check of the Confluence MySQL table docs; Claude only for tables with drift"
         ),
         prompt=MYSQL_DOCS_PROMPT,
+    ),
+    EmbeddedScheduledJob(
+        job_name=agent_cost_trend.JOB_NAME,
+        run_job_names=(agent_cost_trend.JOB_NAME,),
+        display_name=f"{agent_cost_trend.JOB_NAME} (sloperator.service)",
+        schedule=lambda _settings: (
+            f"weekly Mon {agent_cost_trend.HOUR:02d}:00 {agent_cost_trend.TIMEZONE}"
+        ),
+        logger_name=agent_cost_trend.LOGGER.name,
+        scheduled_prefix=agent_cost_trend.SCHEDULED_MESSAGE.removesuffix("%s"),
+        started_message=agent_cost_trend.STARTED_MESSAGE,
+        completed_message=agent_cost_trend.COMPLETED_MESSAGE,
+        failed_message=agent_cost_trend.FAILED_MESSAGE,
+        prompt_source=agent_cost_trend.PROMPT_SOURCE,
+        condition=agent_cost_trend.CONDITION,
+        prompt=agent_cost_trend.PROMPT,
     ),
     EmbeddedScheduledJob(
         job_name="jira-code-tasks",

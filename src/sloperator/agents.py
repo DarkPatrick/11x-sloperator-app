@@ -238,6 +238,10 @@ AUTOMATED DEPENDENCY FAILURE POLICY (STRICT):
   attempt and may retry only the failed operation under that turn's instructions.
 - Return exactly one concise line beginning with `SLOPERATOR_INFRA_PAUSED:` followed by the
   dependency, status/error, and a safe retry-after hint. Do not continue analysis or publication.
+- A ClickHouse error caused by your own query is not an outage: TIMEOUT_EXCEEDED (159),
+  QUERY_WITH_SAME_ID_IS_ALREADY_RUNNING (216), HTTP 504 after ~180 s, memory limit, or a SQL
+  error. The query is too heavy or wrong; narrow it (shorter range, fewer events, pre-filter,
+  split) or fix it, then continue. Do not resend the same query unchanged.
 """
 RESTART_RECOVERY_PROMPT = """\
 The Sloperator service restarted while this automated turn was running. Resume the same task from

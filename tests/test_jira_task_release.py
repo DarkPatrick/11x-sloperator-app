@@ -4,7 +4,11 @@ import datetime as dt
 from unittest.mock import AsyncMock
 
 from sloperator.config import Settings
-from sloperator.jira_task_release import SERVICE_ACCOUNT_ID, find_bot_start, release_task
+from sloperator.jira_task_release import (
+    SERVICE_ACCOUNT_ID,
+    find_bot_start,
+    release_task,
+)
 
 NOW = dt.datetime(2026, 11, 9, 14, 0, tzinfo=dt.UTC)
 BOT = {"accountId": SERVICE_ACCOUNT_ID}

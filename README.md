@@ -306,6 +306,38 @@ skips that slot, and waits for the next one. Inspect the records with:
 sqlite3 data/sloperator.sqlite3 "SELECT key, value FROM metadata WHERE key LIKE 'scheduler-slot:%'"
 ```
 
+## Automation failures and blocked tasks
+
+Failures of the experiment design and analytics planners, the experiment finalizer and the CRM
+finalizer all go through `automation_failure.address_failure`. The Slack post is addressed to
+the epic author. A task the service account started in the failing run (In Progress, at most
+26 h ago) is normally returned to its previous status, and the post says
+`<KEY> was returned to <status>; the job will take it again once fixed.`
+
+DRI-caused failures. When only the task's DRI or the epic owner can fix the cause (for example
+hand-written content in the page's write zone, missing or contradictory experiment setup, or
+wrong Jira structure), the agent starts the reason with `[DRI]` right after the failure prefix
+and optional `UMN-n:`. Only that position counts; a tag elsewhere, code-written messages and
+untagged failures are handled as before. The tag is removed before the Slack post.
+
+- The last DRI-caused failure per task is kept in `dri_failure_streaks.json` next to the SQLite
+  database (`data/` by default). Records expire after 7 days. A non-DRI failure or a later
+  success neither resets nor raises the count.
+- First DRI-caused failure: recorded, and the task is released as above.
+- Second DRI-caused failure within 7 days, task still In Progress from the bot's own start: the
+  task moves to Blocked with an English Jira comment that gives both reasons and asks the DRI to
+  fix the cause and move the task back to To Do or Backlog. Assignee and Start date are left
+  as they are. The post says `<KEY> is Blocked: ...` and the record is removed.
+- If the task is no longer In Progress from the bot's start, nothing changes in Jira. If the
+  block fails (no Blocked transition offered, helper or Jira error), the error is logged and
+  the task is released as on the first failure.
+- Blocking needs the agent workspace's `.claude/jira/jira_issue.py` to support
+  `transition <KEY> --id <id> --markdown-file <path>`. Without it every block falls back to
+  release.
+- A blocked task is never resumed automatically. Jira has no direct Blocked to To Do move, and
+  "Unblocked" leads to In Progress, which the automations do not pick up: move it to Backlog
+  (or To Do) by hand.
+
 ## CRM finalizer
 
 CRM (Bloomreach) email experiments have their own finalizer, `crm_finalizer.py`, separate from the

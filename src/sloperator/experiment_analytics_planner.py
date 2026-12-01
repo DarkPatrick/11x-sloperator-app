@@ -20,6 +20,7 @@ from sloperator.automated_session_policy import (
 )
 from sloperator.automation_failure import address_failure, link_jira_keys
 from sloperator.config import Settings
+from sloperator.dri_failure_streak import DRI_FAILURE_RULE
 from sloperator.experiment_agent_tools import agent_instructions
 from sloperator.experiment_design_planner import (
     AgentSubmitter,
@@ -66,6 +67,8 @@ choices. Complete the work autonomously and never invent product behaviour or an
 {AUTOMATED_ATLASSIAN_IDENTITY}
 
 {AUTOMATED_RESPONSE_STYLE}
+
+{DRI_FAILURE_RULE}
 
 {LOCAL_CONFLUENCE_USER_DIRECTORY}
 
@@ -132,6 +135,7 @@ def start_prompt(candidate: DesignCandidate) -> str:
 {AUTOMATED_SESSION_REPOSITORY_POLICY}
 {AUTOMATED_ATLASSIAN_IDENTITY}
 {AUTOMATED_RESPONSE_STYLE}
+{DRI_FAILURE_RULE}
 {LOCAL_CONFLUENCE_USER_DIRECTORY}
 {REVIEWER_OWNERSHIP_POLICY}
 
@@ -174,6 +178,8 @@ a concise failure instead of searching for a replacement. Correct every issue on
 {AUTOMATED_ATLASSIAN_IDENTITY}
 
 {AUTOMATED_RESPONSE_STYLE}
+
+{DRI_FAILURE_RULE}
 
 {LOCAL_CONFLUENCE_USER_DIRECTORY}
 

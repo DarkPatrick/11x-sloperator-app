@@ -24,6 +24,7 @@ from sloperator.automated_session_policy import (
 from sloperator.automation_controls import AutomationControls
 from sloperator.automation_failure import address_failure
 from sloperator.config import Settings
+from sloperator.dri_failure_streak import DRI_FAILURE_RULE
 from sloperator.experiment_agent_tools import agent_instructions
 from sloperator.experiment_design_selector import (
     JiraRestReader,
@@ -520,6 +521,8 @@ all their data-quality, maturity, verification, language, and publication safegu
 
 {AUTOMATED_RESPONSE_STYLE}
 
+{DRI_FAILURE_RULE}
+
 {LOCAL_CONFLUENCE_USER_DIRECTORY}
 
 Goal: finalise exactly one eligible UG Monetization or UG UX experiment.
@@ -655,6 +658,7 @@ This is the authorised reviewer start pass for one UG experiment finalisation.
 {AUTOMATED_SESSION_REPOSITORY_POLICY}
 {AUTOMATED_ATLASSIAN_IDENTITY}
 {AUTOMATED_RESPONSE_STYLE}
+{DRI_FAILURE_RULE}
 {LOCAL_CONFLUENCE_USER_DIRECTORY}
 {REVIEWER_OWNERSHIP_POLICY}
 
@@ -724,6 +728,7 @@ REVIEW_PROMPT = f"""\
 [claude]
 This is the authorised independent review pass for one prepared UG experiment finalisation.
 {AUTOMATED_RESPONSE_STYLE}
+{DRI_FAILURE_RULE}
 {AUTOMATED_SESSION_REPOSITORY_POLICY}
 {AUTOMATED_ATLASSIAN_IDENTITY}
 {LOCAL_CONFLUENCE_USER_DIRECTORY}
@@ -1136,6 +1141,7 @@ async def recover_missing_project_page(
     recovery_prompt = f"""[claude]
 This is the authorised continuation of the same experiment-finalisation reviewer pass.
 {AUTOMATED_RESPONSE_STYLE}
+{DRI_FAILURE_RULE}
 {AUTOMATED_ATLASSIAN_IDENTITY}
 {REVIEWER_OWNERSHIP_POLICY}
 

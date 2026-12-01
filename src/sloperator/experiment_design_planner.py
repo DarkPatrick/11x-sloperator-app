@@ -23,6 +23,7 @@ from sloperator.automated_session_policy import (
 )
 from sloperator.automation_failure import address_failure, epic_author_mention, link_jira_keys
 from sloperator.config import Settings
+from sloperator.dri_failure_streak import DRI_FAILURE_RULE
 from sloperator.experiment_agent_tools import agent_instructions
 from sloperator.experiment_design_selector import (
     DesignCandidate,
@@ -68,6 +69,8 @@ State the key assumption behind B in one line. Never invent measured data.
 {AUTOMATED_ATLASSIAN_IDENTITY}
 
 {AUTOMATED_RESPONSE_STYLE}
+
+{DRI_FAILURE_RULE}
 
 {LOCAL_CONFLUENCE_USER_DIRECTORY}
 
@@ -134,6 +137,7 @@ def start_prompt(candidate: DesignCandidate) -> str:
 {AUTOMATED_SESSION_REPOSITORY_POLICY}
 {AUTOMATED_ATLASSIAN_IDENTITY}
 {AUTOMATED_RESPONSE_STYLE}
+{DRI_FAILURE_RULE}
 {LOCAL_CONFLUENCE_USER_DIRECTORY}
 {REVIEWER_OWNERSHIP_POLICY}
 
@@ -179,6 +183,8 @@ every issue you find on that page and complete the whole workflow autonomously.
 {AUTOMATED_ATLASSIAN_IDENTITY}
 
 {AUTOMATED_RESPONSE_STYLE}
+
+{DRI_FAILURE_RULE}
 
 {LOCAL_CONFLUENCE_USER_DIRECTORY}
 

@@ -7,6 +7,9 @@ deterministic selector, which only picks Backlog / To Do tasks, never takes it a
 Only changes the service account itself made when it started the task are reverted, and only
 while the task is still In Progress; a task a human moved, or one that already reached In Review
 or Done, is left alone.
+
+After the second failure in a row that only the task's DRI can fix, ``block_task`` moves the
+started task to Blocked with an explanatory comment instead (same start rule, no revert).
 """
 
 from __future__ import annotations
@@ -16,7 +19,11 @@ import datetime as dt
 import logging
 import re
 import subprocess
+import tempfile
+from contextlib import suppress
 from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
 from typing import Any
 
 from sloperator.config import Settings
@@ -30,6 +37,17 @@ START_DATE_FIELD = "customfield_10312"
 # A start older than this is not from the run that is failing now.
 MAX_START_AGE = dt.timedelta(hours=26)
 TRANSITION_LINE_RE = re.compile(r"^\s*(\d+):\s*(.*?)\s*->\s*(.+?)\s*$")
+BLOCKED = "blocked"
+
+
+class BlockOutcome(Enum):
+    """Result of ``block_task``."""
+
+    BLOCKED = "blocked"
+    # No Jira credentials, or the task is not In Progress from the bot's own recent start.
+    NOT_STARTED = "not_started"
+    # The block was attempted and failed; the caller falls back to ``release_task``.
+    FAILED = "failed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,3 +181,47 @@ async def release_task(
         return None
     LOGGER.info("Returned %s to %s after a failed automation run", task_key, start.previous_status)
     return start.previous_status
+
+
+def _write_comment(comment: str) -> Path:
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", prefix="sloperator-block-", suffix=".md", delete=False
+    ) as stream:
+        stream.write(comment)
+    return Path(stream.name)
+
+
+async def block_task(
+    settings: Settings, task_key: str, comment: str, *, now: dt.datetime | None = None
+) -> BlockOutcome:
+    """Move the task the service account started to Blocked, with the comment in the same call.
+
+    Assignee and Start date stay as the start pass set them. Never raises: an error is logged and
+    reported as ``BlockOutcome.FAILED``.
+    """
+    if not settings.jira_username or not settings.jira_api_token:
+        return BlockOutcome.NOT_STARTED
+    moment = now or dt.datetime.now(dt.UTC)
+    comment_path: Path | None = None
+    try:
+        jira = JiraRestReader(settings.jira_url, settings.jira_username, settings.jira_api_token)
+        if find_bot_start(await jira.issue_changelog(task_key), moment) is None:
+            return BlockOutcome.NOT_STARTED
+        targets = await _transitions(settings, task_key)
+        if BLOCKED not in targets:
+            raise RuntimeError(f"Jira offers no transition to Blocked for {task_key}")
+        comment_path = _write_comment(comment)
+        await _helper(
+            settings, "transition", task_key, "--id", targets[BLOCKED],
+            "--markdown-file", str(comment_path),
+        )
+    except Exception as error:
+        detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) else error
+        LOGGER.error("Could not move %s to Blocked after a repeated failure: %s", task_key, detail)
+        return BlockOutcome.FAILED
+    finally:
+        if comment_path is not None:
+            with suppress(OSError):
+                comment_path.unlink(missing_ok=True)
+    LOGGER.info("Moved %s to Blocked after the second DRI-caused failure in a row", task_key)
+    return BlockOutcome.BLOCKED

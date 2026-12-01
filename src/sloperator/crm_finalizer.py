@@ -26,6 +26,7 @@ from sloperator.automated_session_policy import (
     LOCAL_CONFLUENCE_USER_DIRECTORY,
 )
 from sloperator.config import Settings
+from sloperator.dri_failure_streak import DRI_FAILURE_RULE
 from sloperator.experiment_design_selector import SelectionError
 from sloperator.experiment_finalizer import (
     CALC_API_COMMAND,
@@ -225,6 +226,7 @@ This is the authorised reviewer start pass for one CRM send unit first read (CRM
 {AUTOMATED_SESSION_REPOSITORY_POLICY}
 {AUTOMATED_ATLASSIAN_IDENTITY}
 {AUTOMATED_RESPONSE_STYLE}
+{DRI_FAILURE_RULE}
 {LOCAL_CONFLUENCE_USER_DIRECTORY}
 {REVIEWER_OWNERSHIP_POLICY}
 
@@ -280,6 +282,8 @@ publication safeguards of the skills.
 {AUTOMATED_ATLASSIAN_IDENTITY}
 
 {AUTOMATED_RESPONSE_STYLE}
+
+{DRI_FAILURE_RULE}
 
 {LOCAL_CONFLUENCE_USER_DIRECTORY}
 
@@ -340,6 +344,7 @@ CRM_FIRST_READ_REVIEW_PROMPT = f"""\
 [claude]
 This is the authorised independent review pass for one prepared CRM send unit first read.
 {AUTOMATED_RESPONSE_STYLE}
+{DRI_FAILURE_RULE}
 {AUTOMATED_SESSION_REPOSITORY_POLICY}
 {AUTOMATED_ATLASSIAN_IDENTITY}
 {LOCAL_CONFLUENCE_USER_DIRECTORY}
@@ -411,6 +416,7 @@ pass 2).
 {AUTOMATED_SESSION_REPOSITORY_POLICY}
 {AUTOMATED_ATLASSIAN_IDENTITY}
 {AUTOMATED_RESPONSE_STYLE}
+{DRI_FAILURE_RULE}
 {LOCAL_CONFLUENCE_USER_DIRECTORY}
 
 Select exactly one CRM send unit using all of these gates:
@@ -437,6 +443,8 @@ belong exclusively to the reviewer.
 {AUTOMATED_ATLASSIAN_IDENTITY}
 
 {AUTOMATED_RESPONSE_STYLE}
+
+{DRI_FAILURE_RULE}
 
 {LOCAL_CONFLUENCE_USER_DIRECTORY}
 
@@ -488,6 +496,7 @@ CRM_POST_ANALYSIS_REVIEW_PROMPT = f"""\
 [claude]
 This is the authorised independent review pass for one prepared CRM After Split post-analysis.
 {AUTOMATED_RESPONSE_STYLE}
+{DRI_FAILURE_RULE}
 {AUTOMATED_SESSION_REPOSITORY_POLICY}
 {AUTOMATED_ATLASSIAN_IDENTITY}
 {LOCAL_CONFLUENCE_USER_DIRECTORY}

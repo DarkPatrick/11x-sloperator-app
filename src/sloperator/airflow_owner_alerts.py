@@ -105,11 +105,23 @@ def is_airflow_owner_trigger(event: dict[str, Any], settings: Settings) -> bool:
     )
 
 
+GATE_MODELS_SHOWN = 5
+
+
 def reply_text(user_id: str, verdict: dict[str, Any]) -> str:
     """One thread line: the mention and why this alert is the operator's."""
     if verdict.get("kind") == "dbt":
         models = ", ".join(f"`{name}`" for name in verdict.get("owned_models", []))
         return f"<@{user_id}> упала твоя dbt-модель: {models}"
+    if verdict.get("kind") == "dbt_gate":
+        # A source gate guards every intermediate/datamart model of its DAG's tag: name a few.
+        owned = list(verdict.get("owned_models", []))
+        shown = ", ".join(f"`{name}`" for name in owned[:GATE_MODELS_SHOWN])
+        more = f" и ещё {len(owned) - GATE_MODELS_SHOWN}" if len(owned) > GATE_MODELS_SHOWN else ""
+        return (
+            f"<@{user_id}> гейт `{verdict.get('task', '')}` не пропустил сборку "
+            f"твоих dbt-моделей: {shown}{more}"
+        )
     return (
         f"<@{user_id}> это твой DAG — `access_control` выдаёт "
         f"`{', '.join(verdict.get('access_roles', []))}`"

@@ -82,6 +82,20 @@ def test_reply_text_names_the_reason() -> None:
     assert plain.startswith("<@UOWNER>") and "User_UG_Monetisation" in plain
 
 
+def test_reply_text_names_the_gate_and_caps_the_model_list() -> None:
+    owned = [f"int__model_{index}" for index in range(7)]
+    gate = reply_text(
+        "UOWNER",
+        {"kind": "dbt_gate", "task": "wait_ios_sales_report", "owned_models": owned},
+    )
+
+    assert gate.startswith("<@UOWNER>")
+    assert "`wait_ios_sales_report`" in gate
+    assert "`int__model_4`" in gate and "`int__model_5`" not in gate
+    assert "ещё 2" in gate
+    assert "access_control" not in gate
+
+
 @pytest.mark.asyncio
 async def test_mentions_in_thread_once_when_the_alert_is_the_operators(tmp_path: Path) -> None:
     settings = _settings(tmp_path)

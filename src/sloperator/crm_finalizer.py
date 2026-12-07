@@ -109,8 +109,11 @@ Fresh calculation procedure (calculator API queue):
   with `{CALC_API_COMMAND} wait <request_id> --timeout 3300` until it ends, for at most
   {FINALIZER_CALC_MAX_HOURS} hours in total. If the enqueue answer says `"duplicate": true`, the
   experiment is already queued or running: wait for that request id, do not enqueue another.
-- Before importing clickhouse-worker for verification reads, disable clickhouse-connect server
-  sessions with `clickhouse_connect.common.set_setting("autogenerate_session_id", False)`, and use
+- Before importing clickhouse-worker for verification reads, first run
+  `sys.path.insert(0, ".claude/clickhouse"); import clickhouse_env` in the ug-ai-analyst
+  checkout (on this server that import routes ClickHouse through the corporate bridge), then
+  disable clickhouse-connect server sessions with
+  `clickhouse_connect.common.set_setting("autogenerate_session_id", False)`, and use
   the standard `ExperimentCalculatorConfig.from_env()` configuration with the
   `ug_monetization_sloperator_` table prefix. This queued calculation is explicitly authorised for
   this scheduled job, including its documented writes and subscription-source refresh.

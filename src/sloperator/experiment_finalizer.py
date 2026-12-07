@@ -97,8 +97,10 @@ selection and calculation evidence from this session; do not recalculate earlier
 not select a different candidate unless the original selection rules require continuing after this
 candidate is conclusively ineligible. Re-enqueue the calculation through the calculator API queue
 exactly as the original turn requires; never call `calculate_exp_info(...)` in-process. Run any
-verification reads in a fresh Python process and disable
-clickhouse-connect server sessions before importing clickhouse-worker or the calculator with
+verification reads in a fresh Python process. Before importing clickhouse-worker or the calculator,
+first run `sys.path.insert(0, ".claude/clickhouse"); import clickhouse_env` in the ug-ai-analyst
+checkout (on this server that import routes ClickHouse through the corporate bridge), then disable
+clickhouse-connect server sessions with
 `clickhouse_connect.common.set_setting("autogenerate_session_id", False)`. This workflow uses
 short-lived clients and package-managed physical tables, so it must not share a ClickHouse session
 id across requests. Re-fetch and verify every expected row after the calculation. Do not treat rows
@@ -555,8 +557,11 @@ Execution for the selected experiment:
    with `{CALC_API_COMMAND} wait <request_id> --timeout 3300` until it ends, for at most
    {FINALIZER_CALC_MAX_HOURS} hours in total. If the enqueue answer says `"duplicate": true`, the
    experiment is already queued or running: wait for that request id, do not enqueue another.
-   Before importing clickhouse-worker for verification reads, disable clickhouse-connect server
-   sessions with `clickhouse_connect.common.set_setting("autogenerate_session_id", False)`, and use
+   Before importing clickhouse-worker for verification reads, first run
+   `sys.path.insert(0, ".claude/clickhouse"); import clickhouse_env` in the ug-ai-analyst
+   checkout (on this server that import routes ClickHouse through the corporate bridge), then
+   disable clickhouse-connect server sessions with
+   `clickhouse_connect.common.set_setting("autogenerate_session_id", False)`, and use
    the standard `ExperimentCalculatorConfig.from_env()` configuration with the
    `ug_monetization_sloperator_` table prefix. This queued calculation is explicitly authorised for
    this scheduled job, including its documented writes and subscription-source refresh. During
@@ -699,8 +704,11 @@ Fresh calculation procedure used to establish candidate maturity:
    with `{CALC_API_COMMAND} wait <request_id> --timeout 3300` until it ends, for at most
    {FINALIZER_CALC_MAX_HOURS} hours in total. If the enqueue answer says `"duplicate": true`, the
    experiment is already queued or running: wait for that request id, do not enqueue another.
-   Before importing clickhouse-worker for verification reads, disable clickhouse-connect server
-   sessions with `clickhouse_connect.common.set_setting("autogenerate_session_id", False)`, and use
+   Before importing clickhouse-worker for verification reads, first run
+   `sys.path.insert(0, ".claude/clickhouse"); import clickhouse_env` in the ug-ai-analyst
+   checkout (on this server that import routes ClickHouse through the corporate bridge), then
+   disable clickhouse-connect server sessions with
+   `clickhouse_connect.common.set_setting("autogenerate_session_id", False)`, and use
    the standard `ExperimentCalculatorConfig.from_env()` configuration with the
    `ug_monetization_sloperator_` table prefix. This queued calculation is explicitly authorised for
    this scheduled job, including its documented writes and subscription-source refresh. During

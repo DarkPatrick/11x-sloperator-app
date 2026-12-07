@@ -106,6 +106,18 @@ membership in the monitoring channel, the `message.channels` event subscription,
 `channels:history` scope. Slack thread history provides durable deduplication, while an
 in-process guard suppresses concurrent delivery retries.
 
+ClickHouse is reachable only from the corporate network. On a host without the corporate VPN,
+set `CLICKHOUSE_VIA_BRIDGE` on: the validation query then goes through the corporate bridge
+relay at `BRIDGE_RELAY_URL`, authenticated with `BRIDGE_AGENT_TOKEN`, instead of connecting to
+`CLICKHOUSE_HOST` directly. The switch is off by default, and when it is on both bridge values
+are required at startup. Agent prompts that read ClickHouse tell the agent to run
+`import clickhouse_env` from the ug-ai-analyst checkout first, which routes its own reads
+through the same bridge.
+
+Deploy note: on the server, set `CLICKHOUSE_VIA_BRIDGE=1`, `BRIDGE_RELAY_URL` and
+`BRIDGE_AGENT_TOKEN` in the service `.env` (never in git), then restart the service as
+`AGENTS.md` requires.
+
 ## Subscription-flow incident investigations
 
 When `subscription_flow_monitor.py` posts a `SERIOUS` alert, Sloperator starts a Claude

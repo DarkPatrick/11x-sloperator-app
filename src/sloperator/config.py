@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -144,6 +144,9 @@ class Settings:
     clickhouse_port: int = 8443
     clickhouse_username: str | None = None
     clickhouse_password: str = ""
+    clickhouse_via_bridge: bool = False
+    bridge_relay_url: str | None = None
+    bridge_agent_token: str | None = field(default=None, repr=False)
     code_task_enabled: bool = False
     code_task_label: str = DEFAULT_CODE_TASK_LABEL
     code_task_workspace: Path = Path(DEFAULT_CODE_TASK_WORKSPACE)
@@ -296,6 +299,11 @@ class Settings:
         clickhouse_host = os.environ.get("CLICKHOUSE_HOST", "").strip() or None
         clickhouse_username = os.environ.get("CLICKHOUSE_USERNAME", "").strip() or None
         clickhouse_password = os.environ.get("CLICKHOUSE_PASSWORD", "")
+        clickhouse_via_bridge = os.environ.get(
+            "CLICKHOUSE_VIA_BRIDGE", "false"
+        ).strip().lower() in {"1", "true", "yes", "on"}
+        bridge_relay_url = os.environ.get("BRIDGE_RELAY_URL", "").strip() or None
+        bridge_agent_token = os.environ.get("BRIDGE_AGENT_TOKEN", "").strip() or None
         code_task_enabled = os.environ.get(
             "CODE_TASK_ENABLED", "false"
         ).strip().lower() in {"1", "true", "yes", "on"}
@@ -503,6 +511,10 @@ class Settings:
             raise ConfigurationError("CLICKHOUSE_PORT must be between 1 and 65535")
         if bool(clickhouse_host) != bool(clickhouse_username):
             raise ConfigurationError("CLICKHOUSE_HOST and CLICKHOUSE_USERNAME must be set together")
+        if clickhouse_via_bridge and not (bridge_relay_url and bridge_agent_token):
+            raise ConfigurationError(
+                "CLICKHOUSE_VIA_BRIDGE requires BRIDGE_RELAY_URL and BRIDGE_AGENT_TOKEN"
+            )
         if bool(ldap_username) != bool(ldap_password):
             raise ConfigurationError("LDAP_USERNAME and LDAP_PASSWORD must be set together")
         if ldap_username and any(character in ldap_username for character in "\r\n"):
@@ -594,6 +606,9 @@ class Settings:
             clickhouse_port=clickhouse_port,
             clickhouse_username=clickhouse_username,
             clickhouse_password=clickhouse_password,
+            clickhouse_via_bridge=clickhouse_via_bridge,
+            bridge_relay_url=bridge_relay_url,
+            bridge_agent_token=bridge_agent_token,
             code_task_enabled=code_task_enabled,
             code_task_label=code_task_label,
             code_task_workspace=code_task_workspace,

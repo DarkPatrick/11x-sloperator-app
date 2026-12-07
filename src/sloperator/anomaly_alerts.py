@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import datetime as dt
 import json
 import logging
@@ -26,6 +28,14 @@ from sloperator.config import Settings
 from sloperator.store import EventStore
 
 LOGGER = logging.getLogger(__name__)
+
+CLICKHOUSE_TIMEOUT_SECONDS = 60
+# Corporate bridge relay: long-poll wait per relay request, a client timeout per request longer
+# than that long-poll, and an overall deadline of queue TTL 90 s + upstream 60 s + 90 s margin.
+BRIDGE_LONG_POLL_SECONDS = 50
+BRIDGE_REQUEST_TIMEOUT_SECONDS = 80
+BRIDGE_DEADLINE_SECONDS = 240
+BRIDGE_ERROR_PREVIEW_CHARS = 300
 
 HEADER_DT_RE = re.compile(
     r"(?:for|за)\s*\*\s*(?P<dt>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s*\(UTC\)\*"
@@ -382,31 +392,140 @@ class AnomalyAlertResponder:
         settings = self.settings
         if settings.clickhouse_host is None or settings.clickhouse_username is None:
             raise RuntimeError("CLICKHOUSE_HOST and CLICKHOUSE_USERNAME are not configured")
-        url = f"https://{settings.clickhouse_host}:{settings.clickhouse_port}/"
         authorization = aiohttp.encode_basic_auth(
             settings.clickhouse_username,
             settings.clickhouse_password,
         )
-        timeout = aiohttp.ClientTimeout(total=60)
-        async with (
-            aiohttp.ClientSession(
-                headers={"Authorization": authorization},
-                timeout=timeout,
-            ) as session,
-            session.post(
-                url,
-                data=sql.encode(),
-                ssl=False,
-            ) as response,
-        ):
-            body = await response.text()
-            if response.status >= 400:
-                raise RuntimeError(f"ClickHouse returned HTTP {response.status}: {body[:300]}")
+        if settings.clickhouse_via_bridge:
+            status, body = await _query_clickhouse_via_bridge(
+                settings, settings.clickhouse_host, authorization, sql
+            )
+            if status >= 400:
+                raise RuntimeError(f"ClickHouse returned HTTP {status}: {body[:300]}")
+        else:
+            url = f"https://{settings.clickhouse_host}:{settings.clickhouse_port}/"
+            timeout = aiohttp.ClientTimeout(total=CLICKHOUSE_TIMEOUT_SECONDS)
+            async with (
+                aiohttp.ClientSession(
+                    headers={"Authorization": authorization},
+                    timeout=timeout,
+                ) as session,
+                session.post(
+                    url,
+                    data=sql.encode(),
+                    ssl=False,
+                ) as response,
+            ):
+                body = await response.text()
+                if response.status >= 400:
+                    raise RuntimeError(
+                        f"ClickHouse returned HTTP {response.status}: {body[:300]}"
+                    )
         payload = json.loads(body)
         data = payload.get("data")
         if not isinstance(data, list):
             raise RuntimeError("ClickHouse returned malformed JSON")
         return [row for row in data if isinstance(row, dict)]
+
+
+async def _query_clickhouse_via_bridge(
+    settings: Settings, host: str, authorization: str, sql: str
+) -> tuple[int, str]:
+    """Send one ClickHouse request through the corporate bridge relay.
+
+    Returns the upstream HTTP status and the decoded body. Relay failures raise
+    ``RuntimeError("corp bridge: <code>: ...")``; messages never carry the agent token or the
+    ClickHouse authorization value.
+    """
+    relay_url = settings.bridge_relay_url
+    token = settings.bridge_agent_token
+    if not relay_url or not token:
+        raise RuntimeError(
+            "corp bridge: not_configured: BRIDGE_RELAY_URL and BRIDGE_AGENT_TOKEN are required"
+        )
+    base_url = relay_url.rstrip("/")
+    call_body = {
+        "host": host,
+        "method": "POST",
+        "path": "/",
+        "headers": {"Authorization": authorization},
+        "body": sql,
+        "timeout": CLICKHOUSE_TIMEOUT_SECONDS,
+    }
+    deadline = time.monotonic() + BRIDGE_DEADLINE_SECONDS
+    timeout = aiohttp.ClientTimeout(total=BRIDGE_REQUEST_TIMEOUT_SECONDS)
+    try:
+        async with aiohttp.ClientSession(
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=timeout,
+        ) as session:
+            status, answer = await _relay_request(
+                session, "POST", f"{base_url}/v1/call", call_body
+            )
+            while status == 202:
+                job_id = answer.get("id") if isinstance(answer, dict) else None
+                if not isinstance(job_id, str) or not job_id:
+                    raise RuntimeError("corp bridge: relay_bad_response: accepted job has no id")
+                if time.monotonic() > deadline:
+                    raise RuntimeError(
+                        "corp bridge: client_timeout: relay job did not finish within "
+                        f"{BRIDGE_DEADLINE_SECONDS} seconds"
+                    )
+                status, answer = await _relay_request(
+                    session, "GET", f"{base_url}/v1/jobs/{quote(job_id, safe='')}", None
+                )
+    except (aiohttp.ClientError, TimeoutError) as error:
+        reason = str(error) or type(error).__name__
+        raise RuntimeError(f"corp bridge: relay_unreachable: {reason}") from error
+    return _bridge_result(answer)
+
+
+async def _relay_request(
+    session: aiohttp.ClientSession,
+    method: str,
+    url: str,
+    payload: dict[str, Any] | None,
+) -> tuple[int, Any]:
+    async with session.request(
+        method,
+        url,
+        params={"wait": str(BRIDGE_LONG_POLL_SECONDS)},
+        json=payload,
+    ) as response:
+        status = response.status
+        text = await response.text(errors="replace")
+    if status not in {200, 202}:
+        raise RuntimeError(
+            f"corp bridge: relay_http_{status}: {text[:BRIDGE_ERROR_PREVIEW_CHARS]}"
+        )
+    try:
+        answer = json.loads(text)
+    except ValueError:
+        raise RuntimeError("corp bridge: relay_bad_response: relay answer is not JSON") from None
+    return status, answer
+
+
+def _bridge_result(answer: Any) -> tuple[int, str]:
+    result = answer.get("result") if isinstance(answer, dict) else None
+    if not isinstance(result, dict):
+        raise RuntimeError("corp bridge: relay_bad_response: relay answer has no result")
+    error = result.get("error")
+    if error:
+        if isinstance(error, dict):
+            code = error.get("code") or "error"
+            message = error.get("message") or ""
+        else:
+            code, message = "error", error
+        raise RuntimeError(f"corp bridge: {code}: {message}")
+    status = result.get("status")
+    body_b64 = result.get("body_b64", "")
+    if isinstance(status, bool) or not isinstance(status, int) or not isinstance(body_b64, str):
+        raise RuntimeError("corp bridge: relay_bad_response: result has no status or body")
+    try:
+        body = base64.b64decode(body_b64, validate=True)
+    except (binascii.Error, ValueError):
+        raise RuntimeError("corp bridge: relay_bad_response: result body is not base64") from None
+    return status, body.decode("utf-8", errors="replace")
 
 
 def _sql_escape(value: str) -> str:
@@ -746,7 +865,10 @@ def build_monetisation_agent_prompt(
     return f"""[claude:{ANOMALY_ANALYSIS_MODEL}]
 Use the `time-series-research` skill to investigate the confirmed UG monetisation anomalies
 below. Work from the current `/home/egor/projects/ug-ai-analyst` repository, follow its
-CLAUDE.md, and use its analytics context and data tools.
+CLAUDE.md, and use its analytics context and data tools. Before any ClickHouse read through
+clickhouse-worker or the calculator, first run
+`sys.path.insert(0, ".claude/clickhouse"); import clickhouse_env` in the ug-ai-analyst checkout;
+on this server that import routes ClickHouse through the corporate bridge.
 
 {AUTOMATED_SESSION_REPOSITORY_POLICY}
 

@@ -1639,6 +1639,7 @@ class AgentOrchestrator:
         quota_admission_check_weekly: bool = True,
         reuse_key: str | None = None,
         reuse_mention_line: str | None = None,
+        reuse_identities: Sequence[str] | None = None,
         files: Sequence[Mapping[str, Any]] = (),
     ) -> SubmitResult:
         """Deduplicate and steer an active turn or enqueue a new one."""
@@ -1652,11 +1653,14 @@ class AgentOrchestrator:
             return SubmitResult.DUPLICATE
         if claim == SubmitResult.EXPIRED:
             return SubmitResult.EXPIRED
+        identities = list(reuse_identities) if reuse_identities is not None else None
         if reuse_key is not None:
             reused_thread = await asyncio.to_thread(
                 self.store.find_recent_completed_analysis,
                 channel_id,
                 reuse_key,
+                identities=identities,
+                exclude_thread_ts=thread_ts,
             )
             if reused_thread is not None and reused_thread != thread_ts:
                 permalink_response = await client.chat_getPermalink(
@@ -1700,6 +1704,7 @@ class AgentOrchestrator:
             "quota_admission_check_weekly": quota_admission_check_weekly,
             "reuse_key": reuse_key,
             "reuse_mention_line": reuse_mention_line,
+            "reuse_identities": identities,
         }
         if files:
             # Persist file IDs before network I/O so an interrupted download is recoverable.

@@ -140,16 +140,17 @@ semantics and mobile-health datamart knowledge in `ug-ai-analyst`; replies from 
 in the same thread continue that session. Configure the source with
 `MOBILE_HEALTH_ALERT_CHANNEL` and `MOBILE_HEALTH_BOT_ID`.
 
-Before querying data, Mobile and Web health agents inspect completed Sloperator analyses in the
-same channel from the previous five days. An exact match requires the same complete set of
-platform/card/metric identities; changing values and diagnostics do not make the alert new. When
-a completed match exists, the fresh alert thread receives a link to that analysis instead of a
-duplicate investigation and ZIP artifact. Partial overlap, raw alerts, and progress replies are
-never reused.
+Before launching a Mobile/Web health or Analytics Bot monetisation anomaly investigation,
+Sloperator checks its own completed automated analyses in the same channel from the previous
+five days. Each launch stores the set of selected identities (platform/card/metric for health
+reports, metric/platform/type for anomalies); changing values and diagnostics do not make the
+alert new. When an analysis covers every currently selected identity (or, for analyses stored
+before identities were recorded, has the identical set), Sloperator posts a link to the newest
+such analysis in the fresh alert thread instead of launching a duplicate investigation and ZIP
+artifact. Partial overlap never reuses an analysis, and the agents do not read Slack history.
 
-Confirmed Analytics Bot monetisation anomalies apply the same five-day preflight in
-`#ug-analytics-monitoring`, matching the complete set of metric/platform/type identities. Its
-existing 24-hour per-identity launch cooldown remains the first deduplication layer.
+For Analytics Bot anomalies in `#ug-analytics-monitoring`, the existing 24-hour per-identity
+launch cooldown remains the first deduplication layer.
 
 The same channel and monitor bot can also post `UG Monetisation: WEB health monitoring`
 reports. Sloperator selects at most five red critical metrics from the Web section and starts

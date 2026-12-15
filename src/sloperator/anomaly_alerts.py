@@ -10,7 +10,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from urllib.parse import quote
@@ -19,7 +19,6 @@ import aiohttp
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 
-from sloperator.analysis_reuse import recent_analysis_reuse_policy
 from sloperator.automated_session_policy import (
     AUTOMATED_RESPONSE_STYLE,
     AUTOMATED_SESSION_REPOSITORY_POLICY,
@@ -156,6 +155,7 @@ class AgentSubmitter(Protocol):
         agent_name: str | None = None,
         reuse_key: str | None = None,
         reuse_mention_line: str | None = None,
+        reuse_identities: Sequence[str] | None = None,
     ) -> Awaitable[object]: ...
 
 
@@ -287,6 +287,9 @@ class AnomalyAlertResponder:
                     automated=True,
                     agent_name="anomaly-alerts/slack",
                     reuse_key="analytics:" + repr(sorted(alert.key() for alert, _ in monetisation)),
+                    reuse_identities=sorted(
+                        "analytics:" + repr(alert.key()) for alert, _ in monetisation
+                    ),
                 )
         finally:
             self._in_flight.discard(trigger_ts)
@@ -850,7 +853,11 @@ def build_monetisation_agent_prompt(
     anomalies: list[tuple[Alert, dict[str, Any]]],
     channel_id: str = "C06FADPMGKT",
 ) -> str:
-    """Build the first durable agent turn for a confirmed monetisation incident."""
+    """Build the first durable agent turn for a confirmed monetisation incident.
+
+    ``channel_id`` is accepted for compatibility and does not change the text: Sloperator
+    decides repeated-alert reuse itself before launching the agent.
+    """
     metric_lines = []
     for alert, result in anomalies:
         metric_lines.append(
@@ -873,8 +880,6 @@ on this server that import routes ClickHouse through the corporate bridge.
 {AUTOMATED_SESSION_REPOSITORY_POLICY}
 
 {AUTOMATED_RESPONSE_STYLE}
-
-{recent_analysis_reuse_policy(channel_id, "metric + platform + type")}
 
 Alert timestamp: {batch.alert_dt or "unknown"} UTC
 Confirmed monetisation anomalies:
@@ -899,15 +904,13 @@ but if further review rounds are only producing non-critical cosmetic changes an
 substantial time, publish the current sound version instead of continuing to polish it.
 Reserve enough time to package artifacts and return the final response before the deadline.
 
-REQUIRED DELIVERABLE (overrides any instruction that a text-only answer is enough): a fresh
+REQUIRED DELIVERABLE (overrides any instruction that a text-only answer is enough): the
 investigation must end with a ZIP of its evidence (report, charts, SQL, data extracts) and the
 `SLOPERATOR_ARTIFACT: relative/path/to/archive.zip` line on its own final line, even when the
-conclusion is a false alarm. The only other accepted ending is the reuse line described above.
-An answer with neither is discarded and never reaches Slack.
+conclusion is a false alarm. An answer without it is discarded and never reaches Slack.
 
-When no reusable Slack analysis exists, read `.claude/reusable_analyses/README.md` and any linked
-cases that look similar. Reuse relevant metric definitions, diagnostic cuts, queries, report
-structure, and prior findings where they still apply, while validating the current incident
-independently.
+Read `.claude/reusable_analyses/README.md` and any linked cases that look similar. Reuse
+relevant metric definitions, diagnostic cuts, queries, report structure, and prior findings where
+they still apply, while validating the current incident independently.
 Do not add a case or update the index unless a human explicitly asks for that in this Slack thread.
 """

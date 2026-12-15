@@ -2096,24 +2096,45 @@ class EventStore:
             )
 
     def find_recent_completed_analysis(
-        self, channel_id: str, reuse_key: str, days: int = 5
+        self,
+        channel_id: str,
+        reuse_key: str,
+        days: int = 5,
+        *,
+        identities: Iterable[str] | None = None,
+        exclude_thread_ts: str | None = None,
     ) -> str | None:
-        """Return the newest completed automated thread with the same identity set."""
+        """Return the newest recent completed automated thread that covers this alert.
+
+        A completed run in the same channel within ``days`` days (and outside
+        ``exclude_thread_ts``) matches when its stored ``reuse_identities`` contain every
+        current identity, or when its stored ``reuse_key`` equals ``reuse_key`` exactly (runs
+        stored before identities were persisted). An empty ``identities`` means not given.
+        """
+        current = frozenset(identities) if identities is not None else frozenset()
         with self._connect() as connection:
-            row = connection.execute(
+            rows = connection.execute(
                 """
-                SELECT thread_ts
+                SELECT thread_ts, options_json
                 FROM durable_agent_runs
                 WHERE channel_id = ?
                   AND status = 'completed'
-                  AND json_extract(options_json, '$.reuse_key') = ?
                   AND datetime(updated_at) >= datetime('now', ?)
                 ORDER BY datetime(updated_at) DESC
-                LIMIT 1
                 """,
-                (channel_id, reuse_key, f"-{days} days"),
-            ).fetchone()
-        return str(row[0]) if row is not None else None
+                (channel_id, f"-{days} days"),
+            ).fetchall()
+        for thread_ts, options_json in rows:
+            if exclude_thread_ts is not None and str(thread_ts) == exclude_thread_ts:
+                continue
+            options = _load_reuse_options(options_json)
+            if options.get("reuse_key") == reuse_key:
+                return str(thread_ts)
+            if current:
+                stored = _stored_reuse_identities(options)
+                if stored and current <= stored:
+                    return str(thread_ts)
+        return None
 
     def thread_has_reused_analysis(self, channel_id: str, thread_ts: str) -> bool:
         """Whether Sloperator answered this thread with an automatic reuse-link reply."""
@@ -2217,3 +2238,22 @@ class EventStore:
                 """
             ).fetchall()
         return [(row[0], row[1], row[2], bool(row[3])) for row in rows]
+
+
+def _load_reuse_options(options_json: object) -> dict[str, object]:
+    """Parse a stored run's options; malformed data counts as no options."""
+    if not isinstance(options_json, str):
+        return {}
+    try:
+        options = json.loads(options_json)
+    except ValueError:
+        return {}
+    return options if isinstance(options, dict) else {}
+
+
+def _stored_reuse_identities(options: Mapping[str, object]) -> frozenset[str]:
+    """Return the stored identity set, or an empty set when missing or malformed."""
+    value = options.get("reuse_identities")
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        return frozenset()
+    return frozenset(value)

@@ -27,6 +27,7 @@ from sloperator.experiment_config_check import (
 from sloperator.mobile_health import MobileHealthResponder, is_mobile_health_trigger
 from sloperator.operations_slack import ObservedSlackClient, ObserveRequestClient
 from sloperator.payment_layer import PaymentLayerResponder, is_payment_layer_trigger
+from sloperator.smp_health import SmpHealthResponder, is_smp_health_trigger
 from sloperator.store import EventStore
 from sloperator.subscription_flow import SubscriptionFlowResponder, is_subscription_flow_event
 from sloperator.vpn import VpnError, VpnManager, VpnState
@@ -138,6 +139,7 @@ def create_app(
     anomaly_responder = AnomalyAlertResponder(settings, store, orchestrator)
     mobile_health_responder = MobileHealthResponder(settings, orchestrator)
     web_health_responder = WebHealthResponder(settings, orchestrator)
+    smp_health_responder = SmpHealthResponder(settings, store, orchestrator)
     alert_dashboard_responder = AlertDashboardResponder(settings, store)
     alert_dashboard_tasks: set[asyncio.Task[None]] = set()
     airflow_owner_responder = airflow_owner_responder or AirflowOwnerResponder(
@@ -186,6 +188,9 @@ def create_app(
             return
         if enabled("web-health") and is_web_health_trigger(dict(event), settings):
             await web_health_responder.handle(dict(event), client)
+            return
+        if enabled("smp-health") and is_smp_health_trigger(dict(event), settings):
+            await smp_health_responder.handle(dict(event), client)
             return
         if enabled("subscription-flow") and is_subscription_flow_event(dict(event), settings):
             await subscription_flow_responder.handle(dict(event), client)

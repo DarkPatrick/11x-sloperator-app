@@ -40,6 +40,7 @@ from sloperator.scheduled_jobs import (
     EMBEDDED_SCHEDULED_JOBS_BY_NAME,
     EmbeddedScheduledJob,
 )
+from sloperator.smp_health import SmpCriticalMetric, build_smp_health_agent_prompt
 from sloperator.store import EventStore
 from sloperator.subscription_flow import (
     SubscriptionFlowIncident,
@@ -1421,6 +1422,18 @@ def _slack_trigger_definitions(settings: Settings) -> list[dict[str, str]]:
             )
         ],
     )
+    smp_prompt = build_smp_health_agent_prompt(
+        "{{ source report header and summary }}",
+        [
+            SmpCriticalMetric(
+                "{{ Metabase card title }}",
+                "https://metabase.mu.se/question/{{ card id }}",
+                ":red_circle: {{ new critical alert line }}",
+            )
+        ],
+        "Last updated: 01 Jan 2026 ({{ name }})\n{{ content of SMP_HEALTH_CONTEXT_FILE }}",
+        today=dt.date(2026, 1, 1),
+    )
     payment_prompt = build_payment_layer_agent_prompt(
         ":rotating_light: *Payment path collapsed* — {{ source build `path` }}\n"
         "{{ current rate vs baseline · estimated loss }}\n"
@@ -1530,6 +1543,18 @@ def _slack_trigger_definitions(settings: Settings) -> list[dict[str, str]]:
             ),
             "limit": "one thread mention per alert",
             "prompt": airflow_owner_summary,
+        },
+        {
+            "key": "smp-health",
+            "name": "SMP General Dashboard critical alerts",
+            "channel_id": settings.smp_health_alert_channel,
+            "channel_name": "smp-analytics-monitoring",
+            "source": settings.smp_health_bot_id,
+            "condition": (
+                f"Mode: {settings.smp_health_mode}. Red alerts in the New, critical section"
+            ),
+            "limit": "one run per report, at most 5 alerts",
+            "prompt": preview_note + smp_prompt,
         },
     ]
 

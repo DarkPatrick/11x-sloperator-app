@@ -431,6 +431,30 @@ class AgentAuthenticationError(AgentExecutionError):
         super().__init__(detail or f"{provider} authentication failed")
 
 
+class AgentNotStartedError(AgentExecutionError):
+    """Raised before launch when something a run needs is missing; the text is the reason."""
+
+
+# Agents with their own Metabase key: stored agent name -> environment variable with the key.
+AGENT_METABASE_KEYS = {"smp-health/slack": "METABASE_API_KEY_SMP"}
+
+
+def agent_metabase_environment(agent_name: str | None) -> dict[str, str]:
+    """Return the key override of a listed agent; never let it fall back to the shared key."""
+    variable = AGENT_METABASE_KEYS.get(agent_name or "")
+    if variable is None:
+        return {}
+    value = os.environ.get(variable, "").strip()
+    if not value:
+        raise AgentNotStartedError(f"the Metabase key {variable} is not set")
+    return {"METABASE_API_KEY": value}
+
+
+def not_started_notice(error: AgentNotStartedError) -> str:
+    """Build the one Slack line for a check that could not start."""
+    return f"AI check did not run: {error}. Please check the alerts manually."
+
+
 class AgentSteeringInterrupt(RuntimeError):
     """Raised after a Claude process was interrupted for new user guidance."""
 
@@ -2705,6 +2729,7 @@ class AgentOrchestrator:
                         return
 
                 assert session is not None
+                metabase_environment = agent_metabase_environment(session.agent_name)
                 if wait_for_quota_admission and session.provider == "claude":
                     await wait_for_automated_quota_admission(
                         self.settings,
@@ -2751,6 +2776,7 @@ class AgentOrchestrator:
                         else {}
                     ),
                     **({"UG_SKIP_PREFLIGHT": "1"} if automated else {}),
+                    **metabase_environment,
                 }
                 try:
                     if session.provider == "claude":
@@ -3104,6 +3130,12 @@ class AgentOrchestrator:
         except ValueError as error:
             await self._reply(client, channel_id, thread_ts, str(error))
             request_status = "rejected"
+        except AgentNotStartedError as error:
+            await asyncio.to_thread(
+                self.store.fail_agent_turn, channel_id, thread_ts, str(error),
+            )
+            LOGGER.error("Agent in thread %s was not started: %s", thread_ts, error)
+            await self._reply(client, channel_id, thread_ts, not_started_notice(error))
         except ClaudeQuotaExceeded as error:
             await asyncio.to_thread(
                 self.store.cancel_agent_turn, channel_id, thread_ts,

@@ -157,6 +157,38 @@ reports. Sloperator selects at most five red critical metrics from the Web secti
 an equivalent investigation grounded in dashboard 104's card-level SQL and the repository's
 `ug_web_health_monitoring.md` knowledge source.
 
+## SMP General Dashboard critical alerts
+
+Sloperator reads the morning `SMP General Dashboard` report in `#smp-analytics-monitoring`, takes
+at most five red alerts from its "New, critical" section and starts one agent that checks whether
+they are real and why they happened. Each report is handled at most once.
+
+`SMP_HEALTH_MODE` sets where the answer goes:
+
+- `off` (default): nothing happens;
+- `test`: a copy of the report and the answer in its thread go to `SMP_HEALTH_TEST_CHANNEL`, or
+  to a DM to `SLACK_USER_ID` when it is empty; nothing is posted in the SMP channel;
+- `live`: the answer goes to the thread of the report.
+
+Two things must be on the server, otherwise the thread gets `AI check did not run: <reason>`:
+
+- `METABASE_API_KEY_SMP` in the `.env` of the agent workspace. A new or changed key needs a
+  service restart. `AGENT_METABASE_KEYS` in `agents.py` maps an agent name to its key variable.
+- The SMP context file, `local_data/smp_health/smp_context.md` in the agent workspace
+  (`SMP_HEALTH_CONTEXT_FILE` overrides it). It is read at every launch, so an update needs no
+  restart. Keep its first line as `Last updated: 15 Dec 2026 (Name)`: after 14 days the answer
+  says that the context is old.
+
+To run a saved report (save the Slack message text to a file), always in the test destination:
+
+```bash
+.venv/bin/sloperator-smp-health --report report.txt                # run and wait for the answer
+.venv/bin/sloperator-smp-health --report report.txt --show-prompt  # only print the prompt
+```
+
+Do not restart the service while the command is running: the service would resume the same run.
+The command appears after the package is reinstalled (`.venv/bin/pip install -e .`).
+
 ## Daily red-alert dashboard
 
 The monitor posts three reports per run into `#ug-monetization-metrics-monitoring` a few

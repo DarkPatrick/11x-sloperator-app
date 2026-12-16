@@ -418,6 +418,9 @@ def test_reading_prompt_carries_policies_alerts_summary_and_context() -> None:
     precedence = prompt.partition("PRECEDENCE")[2].partition("\n\n")[0]
     for marker in ("after", "ClickHouse", "SLOPERATOR_INFRA_PAUSED", "not checked", "Metabase"):
         assert marker in " ".join(precedence.split())
+    # Metabase is the only data source, raw rows included.
+    assert "never connect to ClickHouse directly" in " ".join(precedence.split())
+    assert "metabase_helper.py sql --db 2" in prompt
 
 
 def test_reading_prompt_flags_context_older_than_fourteen_days() -> None:

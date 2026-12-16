@@ -108,9 +108,19 @@ def _is_context_old(context: str, today: dt.date) -> bool:
 
 
 def build_smp_health_agent_prompt(
-    report_text: str, metrics: list[SmpCriticalMetric], context: str, *, today: dt.date
+    report_text: str,
+    metrics: list[SmpCriticalMetric],
+    context: str,
+    *,
+    today: dt.date,
+    mention_line: str = "",
 ) -> str:
     """Build the initial agent turn for the first ``MAX_ALERTS`` alerts of one report."""
+    mention_note = (
+        f"Start the message with exactly this line, before the first line below:\n{mention_line}\n"
+        if mention_line
+        else ""
+    )
     selected = "\n".join(
         f"- {f'<{item.query_url}|{item.query_title}>' if item.query_url else item.query_title}\n"
         f"  {item.metric_line}"
@@ -226,7 +236,7 @@ residual, forecast). At most 90 words per block. REAL blocks first. Standard Mar
 Dates like "Mon 14 Dec", money like $1,234, percentages with a sign. Every number comes from this
 run's data or from the alert, never from the SMP context. No emails or customer names.
 
-First line:
+{mention_note}First line:
 **AI check of critical alerts: data for <weekday date>** <N> checked: <only the verdicts that \
 occurred, with counts>
 Then per block, exactly one header line and these five one-line fields:
@@ -326,6 +336,12 @@ class SmpHealthResponder:
         metrics: list[SmpCriticalMetric],
     ) -> bool:
         """Submit the agent to a thread, or say there in one line why it cannot run."""
+        # People are mentioned only in the real report thread, never in a test.
+        mention_line = (
+            " ".join(f"<@{user}>" for user in self.settings.smp_health_mention_users)
+            if channel_id == self.settings.smp_health_alert_channel
+            else ""
+        )
         try:
             agent_metabase_environment(AGENT_NAME)
             context = await asyncio.to_thread(
@@ -335,7 +351,9 @@ class SmpHealthResponder:
             LOGGER.error("SMP check in thread %s did not start: %s", thread_ts, error)
             try:
                 await client.chat_postMessage(
-                    channel=channel_id, thread_ts=thread_ts, text=not_started_notice(error)
+                    channel=channel_id,
+                    thread_ts=thread_ts,
+                    text=f"{mention_line} {not_started_notice(error)}".strip(),
                 )
             except SLACK_ERRORS as slack_error:
                 LOGGER.error("SMP notice was not posted: %s", slack_error)
@@ -346,7 +364,11 @@ class SmpHealthResponder:
             message_ts=f"{thread_ts}:smp-health-analysis",
             thread_ts=thread_ts,
             text=build_smp_health_agent_prompt(
-                report_text, metrics, context, today=dt.date.today()
+                report_text,
+                metrics,
+                context,
+                today=dt.date.today(),
+                mention_line=mention_line,
             ),
             show_status=False,
             timeout_seconds=self.settings.smp_health_timeout_seconds,

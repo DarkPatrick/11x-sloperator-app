@@ -550,6 +550,33 @@ async def test_routing_live_mode_answers_in_the_report_thread(
 
 
 @pytest.mark.parametrize("mode", ["test", "live"])
+async def test_routing_mentions_people_only_in_live_mode(
+    tmp_path: Path, slack: FakeSlack, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    settings = _settings(
+        tmp_path, smp_health_mode=mode, smp_health_mention_users=("U0ANALYST01", "U0ANALYST02")
+    )
+    agent = _fake_agent()
+    responder = SmpHealthResponder(settings, _store(settings), agent)
+
+    await responder.handle(_event(), slack)
+    prompt = agent.submit.await_args.kwargs["text"]
+    monkeypatch.delenv("METABASE_API_KEY_SMP")
+    await responder.handle(_event(ts=NEXT_TS), slack)
+    notice = slack.posts[-1].text
+
+    for text in (prompt, notice):
+        assert ("<@U0ANALYST01> <@U0ANALYST02>" in text) is (mode == "live")
+    assert NOT_RUN in notice
+
+
+def test_settings_mention_users(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    loaded = _load_settings(monkeypatch, tmp_path, {"MENTION_USERS": "U0ANALYST01, U0ANALYST02"})
+    assert loaded.smp_health_mention_users == ("U0ANALYST01", "U0ANALYST02")
+    assert _load_settings(monkeypatch, tmp_path, {}).smp_health_mention_users == ()
+
+
+@pytest.mark.parametrize("mode", ["test", "live"])
 async def test_routing_redelivered_report_runs_once(
     tmp_path: Path, slack: FakeSlack, mode: str
 ) -> None:
@@ -1084,7 +1111,7 @@ SMP_SETTINGS = ("MODE", "ALERT_CHANNEL", "BOT_ID", "TIMEOUT_SECONDS", "TEST_CHAN
 def _load_settings(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, values: dict[str, str]
 ) -> Settings:
-    for name in (*SMP_SETTINGS, "CONTEXT_FILE"):
+    for name in (*SMP_SETTINGS, "CONTEXT_FILE", "MENTION_USERS"):
         monkeypatch.delenv(f"SMP_HEALTH_{name}", raising=False)
     for name, value in {
         "SLACK_USER_ID": "UOWNER",
@@ -1140,6 +1167,7 @@ def test_settings_load(
         {"TIMEOUT_SECONDS": "1h"},
         {"TEST_CHANNEL": SMP_CHANNEL},
         {"TEST_CHANNEL": "#smp-analytics-monitoring"},
+        {"MENTION_USERS": "U0ANALYST01,@analyst"},
         {"TEST_CHANNEL": "C0OTHER0001", "ALERT_CHANNEL": "C0OTHER0001"},
     ],
     ids=lambda values: "-".join(values),

@@ -168,7 +168,8 @@ they are real and why they happened. Each report is handled at most once.
 - `off` (default): nothing happens;
 - `test`: a copy of the report and the answer in its thread go to `SMP_HEALTH_TEST_CHANNEL`, or
   to a DM to `SLACK_USER_ID` when it is empty; nothing is posted in the SMP channel;
-- `live`: the answer goes to the thread of the report.
+- `live`: the answer goes to the thread of the report and mentions `SMP_HEALTH_MENTION_USERS`
+  (Slack user IDs, comma-separated; empty = nobody).
 
 Two things must be on the server, otherwise the thread gets `AI check did not run: <reason>`:
 

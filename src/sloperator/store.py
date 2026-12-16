@@ -1052,6 +1052,7 @@ class EventStore:
             ":subscription-flow-analysis": "subscription-flow",
             ":mobile-health-analysis": "mobile-health",
             ":web-health-analysis": "web-health",
+            ":smp-health-analysis": "smp-health",
         }
         with self._connect() as connection:
             connection.row_factory = sqlite3.Row
@@ -1071,6 +1072,7 @@ class EventStore:
                     OR r.message_ts LIKE '%:subscription-flow-analysis'
                     OR r.message_ts LIKE '%:mobile-health-analysis'
                     OR r.message_ts LIKE '%:web-health-analysis'
+                    OR r.message_ts LIKE '%:smp-health-analysis'
                   )
                 ORDER BY datetime(r.created_at) DESC
                 """,

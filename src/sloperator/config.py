@@ -29,6 +29,8 @@ DEFAULT_CODE_TASK_NESTED_TIMEOUT_SECONDS = 3_600
 # only by that tool, not by ``Settings``); it must match the workspace's ``WT_BASE``. ``~`` is
 # expanded from ``$HOME``.
 DEFAULT_CODE_TASK_WORKTREE_BASE = "~/projects/code-task-worktrees"
+# Relative to the agent workspace.
+DEFAULT_SMP_HEALTH_CONTEXT_FILE = Path("local_data/smp_health/smp_context.md")
 
 
 def _required(name: str) -> str:
@@ -130,6 +132,12 @@ class Settings:
     subscription_flow_alert_channel: str = "C06FADPMGKT"
     mobile_health_alert_channel: str = "C0AJKHFHVHV"
     mobile_health_bot_id: str = "B0AM51CS2H5"
+    smp_health_mode: str = "off"
+    smp_health_alert_channel: str = "C08LWJRTW6M"
+    smp_health_bot_id: str = "B0CPCC04CJH"
+    smp_health_timeout_seconds: int = 3_600
+    smp_health_test_channel: str = ""
+    smp_health_context_file: Path = DEFAULT_SMP_HEALTH_CONTEXT_FILE
     alert_dashboard_detector_src: Path = Path(
         "/home/egor/projects/analytics-tools/metabase-anomaly-detector/src"
     )
@@ -275,6 +283,17 @@ class Settings:
             "MOBILE_HEALTH_ALERT_CHANNEL", "C0AJKHFHVHV"
         ).strip()
         mobile_health_bot_id = os.environ.get("MOBILE_HEALTH_BOT_ID", "B0AM51CS2H5").strip()
+        smp_health_mode = os.environ.get("SMP_HEALTH_MODE", "off").strip().lower()
+        smp_health_alert_channel = os.environ.get(
+            "SMP_HEALTH_ALERT_CHANNEL", "C08LWJRTW6M"
+        ).strip()
+        smp_health_bot_id = os.environ.get("SMP_HEALTH_BOT_ID", "B0CPCC04CJH").strip()
+        smp_health_timeout_seconds = _code_task_timeout("SMP_HEALTH_TIMEOUT_SECONDS", 3_600)
+        smp_health_test_channel = os.environ.get("SMP_HEALTH_TEST_CHANNEL", "").strip()
+        smp_health_context_file = Path(
+            os.environ.get("SMP_HEALTH_CONTEXT_FILE", "").strip()
+            or agent_workspace / DEFAULT_SMP_HEALTH_CONTEXT_FILE
+        ).expanduser()
         alert_dashboard_detector_src = Path(
             os.environ.get(
                 "ALERT_DASHBOARD_DETECTOR_SRC",
@@ -491,6 +510,18 @@ class Settings:
             raise ConfigurationError("MOBILE_HEALTH_ALERT_CHANNEL must be a Slack channel ID")
         if not mobile_health_bot_id.startswith("B"):
             raise ConfigurationError("MOBILE_HEALTH_BOT_ID must be a Slack bot ID")
+        if smp_health_mode not in {"off", "test", "live"}:
+            raise ConfigurationError("SMP_HEALTH_MODE must be off, test or live")
+        if not smp_health_alert_channel.startswith("C"):
+            raise ConfigurationError("SMP_HEALTH_ALERT_CHANNEL must be a Slack channel ID")
+        if not smp_health_bot_id.startswith("B"):
+            raise ConfigurationError("SMP_HEALTH_BOT_ID must be a Slack bot ID")
+        if smp_health_test_channel and not smp_health_test_channel.startswith(("C", "G", "D")):
+            raise ConfigurationError("SMP_HEALTH_TEST_CHANNEL must be a Slack conversation ID")
+        if smp_health_test_channel == smp_health_alert_channel:
+            raise ConfigurationError(
+                "SMP_HEALTH_TEST_CHANNEL must differ from SMP_HEALTH_ALERT_CHANNEL"
+            )
         if alert_dashboard_id < 1 or alert_dashboard_collection < 1:
             raise ConfigurationError(
                 "ALERT_DASHBOARD_ID and ALERT_DASHBOARD_COLLECTION must be positive"
@@ -594,6 +625,12 @@ class Settings:
             subscription_flow_alert_channel=subscription_flow_alert_channel,
             mobile_health_alert_channel=mobile_health_alert_channel,
             mobile_health_bot_id=mobile_health_bot_id,
+            smp_health_mode=smp_health_mode,
+            smp_health_alert_channel=smp_health_alert_channel,
+            smp_health_bot_id=smp_health_bot_id,
+            smp_health_timeout_seconds=smp_health_timeout_seconds,
+            smp_health_test_channel=smp_health_test_channel,
+            smp_health_context_file=smp_health_context_file,
             alert_dashboard_detector_src=alert_dashboard_detector_src,
             alert_dashboard_id=alert_dashboard_id,
             alert_dashboard_collection=alert_dashboard_collection,

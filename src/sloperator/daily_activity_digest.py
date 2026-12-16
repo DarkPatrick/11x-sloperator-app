@@ -776,6 +776,9 @@ def _slack_session_item(session: dict[str, Any]) -> tuple[str, DigestItem] | Non
         completed_note = (
             "проверил алерт и связал его с готовым разбором"  # noqa: RUF001
         )
+    elif agent_name == "smp-health/slack":
+        title = "Разбор алертов SMP General Dashboard"
+        completed_note = "выполнил разбор"
     elif agent_name == "anomaly-alerts/slack":
         title = f"Разбор аномалий в #{channel_name}"
         completed_note = "выполнил разбор"

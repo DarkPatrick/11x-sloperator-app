@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -137,6 +138,7 @@ class Settings:
     smp_health_bot_id: str = "B0CPCC04CJH"
     smp_health_timeout_seconds: int = 3_600
     smp_health_test_channel: str = ""
+    smp_health_mention_users: tuple[str, ...] = ()
     smp_health_context_file: Path = DEFAULT_SMP_HEALTH_CONTEXT_FILE
     alert_dashboard_detector_src: Path = Path(
         "/home/egor/projects/analytics-tools/metabase-anomaly-detector/src"
@@ -290,6 +292,11 @@ class Settings:
         smp_health_bot_id = os.environ.get("SMP_HEALTH_BOT_ID", "B0CPCC04CJH").strip()
         smp_health_timeout_seconds = _code_task_timeout("SMP_HEALTH_TIMEOUT_SECONDS", 3_600)
         smp_health_test_channel = os.environ.get("SMP_HEALTH_TEST_CHANNEL", "").strip()
+        smp_health_mention_users = tuple(
+            item.strip()
+            for item in os.environ.get("SMP_HEALTH_MENTION_USERS", "").split(",")
+            if item.strip()
+        )
         smp_health_context_file = Path(
             os.environ.get("SMP_HEALTH_CONTEXT_FILE", "").strip()
             or agent_workspace / DEFAULT_SMP_HEALTH_CONTEXT_FILE
@@ -518,6 +525,8 @@ class Settings:
             raise ConfigurationError("SMP_HEALTH_BOT_ID must be a Slack bot ID")
         if smp_health_test_channel and not smp_health_test_channel.startswith(("C", "G", "D")):
             raise ConfigurationError("SMP_HEALTH_TEST_CHANNEL must be a Slack conversation ID")
+        if any(re.fullmatch(r"[UW][A-Z0-9]+", user) is None for user in smp_health_mention_users):
+            raise ConfigurationError("SMP_HEALTH_MENTION_USERS must be Slack user IDs")
         if smp_health_test_channel == smp_health_alert_channel:
             raise ConfigurationError(
                 "SMP_HEALTH_TEST_CHANNEL must differ from SMP_HEALTH_ALERT_CHANNEL"
@@ -630,6 +639,7 @@ class Settings:
             smp_health_bot_id=smp_health_bot_id,
             smp_health_timeout_seconds=smp_health_timeout_seconds,
             smp_health_test_channel=smp_health_test_channel,
+            smp_health_mention_users=smp_health_mention_users,
             smp_health_context_file=smp_health_context_file,
             alert_dashboard_detector_src=alert_dashboard_detector_src,
             alert_dashboard_id=alert_dashboard_id,

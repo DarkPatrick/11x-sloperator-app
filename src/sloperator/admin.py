@@ -29,6 +29,8 @@ from sloperator.anomaly_alerts import Alert, AlertBatch, build_monetisation_agen
 from sloperator.automation_controls import AutomationControls
 from sloperator.codex_app_server import CodexAppServerError
 from sloperator.config import Settings
+from sloperator.crm_recalc import CHANNEL_ID as CRM_ALERTS_CHANNEL
+from sloperator.crm_recalc import CrmRecalcResponder
 from sloperator.experiment_analytics_planner import review_prompt as analytics_review_prompt
 from sloperator.experiment_config_check import build_experiment_config_prompt
 from sloperator.experiment_design_planner import review_prompt
@@ -1452,6 +1454,12 @@ def _slack_trigger_definitions(settings: Settings) -> list[dict[str, str]]:
         "The channel then gets one line: `:bar_chart: Свежий дашборд за <date> по аномалиям "
         "собран`, linking the dashboard from the opening phrase."
     )
+    crm_recalc_summary = (
+        "> No agent runs for this trigger — it executes the deterministic "
+        "`ug-ai-analyst` script `scripts/crm_alerts.py --recalc`.\n\n"
+        "The message of the same day is calculated again with current data and posted in the "
+        "thread of the pressed message; the original message does not change."
+    )
     airflow_owner_summary = (
         "> No agent runs for this trigger — it executes the deterministic "
         "`ug-ai-analyst` resolver `scripts/airflow_alert_owner.py`.\n\n"
@@ -1543,6 +1551,16 @@ def _slack_trigger_definitions(settings: Settings) -> list[dict[str, str]]:
             ),
             "limit": "one thread mention per alert",
             "prompt": airflow_owner_summary,
+        },
+        {
+            "key": CrmRecalcResponder.TRIGGER_KEY,
+            "name": "CRM alerts recalculation",
+            "channel_id": CRM_ALERTS_CHANNEL,
+            "channel_name": "ug-crm-alerts",
+            "source": "Recalculate button",
+            "condition": "Anyone presses Recalculate under the revenue digest or the watch",
+            "limit": "one run per message at a time; messages are calculated one by one",
+            "prompt": crm_recalc_summary,
         },
         {
             "key": "smp-health",

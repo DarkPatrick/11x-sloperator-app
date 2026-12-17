@@ -8,7 +8,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from slack_bolt.async_app import AsyncApp
+from slack_bolt.async_app import AsyncAck, AsyncApp
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 
@@ -19,6 +19,8 @@ from sloperator.anomaly_alerts import AnomalyAlertResponder, is_anomaly_trigger
 from sloperator.archive import ArchiveMiddleware
 from sloperator.automation_controls import AutomationControls
 from sloperator.config import Settings
+from sloperator.crm_recalc import ACTION_ID as CRM_RECALC_ACTION
+from sloperator.crm_recalc import CrmRecalcResponder
 from sloperator.daily_activity_digest import CHANNEL_ID as DAILY_ACTIVITY_DIGEST_CHANNEL
 from sloperator.experiment_config_check import (
     ExperimentConfigResponder,
@@ -146,6 +148,8 @@ def create_app(
         settings, store
     )
     airflow_owner_tasks: set[asyncio.Task[None]] = set()
+    crm_recalc_responder = CrmRecalcResponder(settings, store)
+    crm_recalc_tasks: set[asyncio.Task[None]] = set()
     subscription_flow_responder = subscription_flow_responder or SubscriptionFlowResponder(
         settings,
         store,
@@ -434,6 +438,23 @@ def create_app(
             react_to_message=False,
             agent_name="slack/reaction-recheck",
         )
+
+    @app.action(CRM_RECALC_ACTION)
+    async def handle_crm_recalc(
+        ack: AsyncAck,
+        body: dict[str, Any],
+        client: AsyncWebClient,
+    ) -> None:
+        """Recalculate a CRM alert in the background; the acknowledgement must not wait for it."""
+        await ack()
+        key = crm_recalc_responder.TRIGGER_KEY
+        if automation_controls is not None and automation_controls.disabled("triggers", key):
+            work = crm_recalc_responder.notify(body, client, "Recalculation is switched off.")
+        else:
+            work = crm_recalc_responder.handle(body, client)
+        task = asyncio.create_task(work)
+        crm_recalc_tasks.add(task)
+        task.add_done_callback(crm_recalc_tasks.discard)
 
     return app
 

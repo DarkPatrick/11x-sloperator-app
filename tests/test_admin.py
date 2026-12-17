@@ -237,6 +237,7 @@ def test_slack_trigger_definitions_include_all_automatic_investigations() -> Non
         "alert-dashboard",
         "payment-layer",
         "airflow-owner",
+        "crm-recalc",
         "smp-health",
     ]
     assert definitions[2]["channel_id"] == settings.mobile_health_alert_channel
@@ -251,6 +252,8 @@ def test_slack_trigger_definitions_include_all_automatic_investigations() -> Non
     assert str(settings.alert_dashboard_id) in definitions[4]["prompt"]
     assert definitions[5]["channel_id"] == settings.payment_layer_alert_channel
     assert "no more than five short lines" in definitions[5]["prompt"]
+    assert definitions[-2].keys() == definitions[0].keys()
+    assert all(definitions[-2].values())
 
 
 def test_cron_refresh_preserves_expanded_sections_and_scroll() -> None:

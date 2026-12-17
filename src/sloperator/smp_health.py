@@ -231,9 +231,12 @@ DATA ACCESS
   error is not an outage: shorten the period or write "not checked" for it and go on.
 
 STEP 1. IS THE ALERT REAL? (every alert, in this order)
-1. Recompute the actual value from the card (both 7-day averages for a "7-day average" alert). The
-   "usually about" value belongs to the detector: take it from the alert. A difference above 2% is
-   DATA ISSUE when the card has a lag (context section 3), otherwise COULD NOT VERIFY; stop there.
+1. Recompute the value of the alert day from the card. The "usually about" value belongs to the
+   detector: take it from the alert. A difference above 2% in the day's value is DATA ISSUE when the
+   card has a lag (context section 3), otherwise COULD NOT VERIFY; stop there.
+   For a "7-day average" alert also recompute both averages over calendar days. If the day's value
+   matches but the percentage does not, do not stop and do not answer COULD NOT VERIFY: give both
+   percentages in **Alert**, use your own and go on with the steps below.
 2. Completeness: is the alert day complete, are there missing days, did every series of the card
    fall together? If the day is incomplete: DATA ISSUE, and say whether the last complete day is \
 normal.

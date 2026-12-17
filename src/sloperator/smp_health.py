@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +34,7 @@ AGENT_NAME = "smp-health/slack"
 REPORT_MARKER = "SMP General Dashboard"
 MAX_ALERTS = 5
 CONTEXT_MAX_AGE_DAYS = 14
+GITHUB_API = "https://api.github.com"
 ROOT_TEXT_LIMIT = 35_000  # Slack cuts a message at 40,000 characters without a note.
 SLACK_ERRORS = (SlackClientError, aiohttp.ClientError, TimeoutError)
 RED = (":red_circle:", "🔴")
@@ -80,6 +82,43 @@ def parse_critical_smp_metrics(text: str) -> list[SmpCriticalMetric]:
             in_critical_section = heading["name"].strip().casefold() == "new, critical"
             title = url = ""
     return selected
+
+
+async def refresh_smp_context(settings: Settings) -> None:
+    """Copy the file from the GitHub default branch into the context file, or keep the saved one."""
+    if not settings.smp_health_context_source:
+        return
+    owner, repository, source = settings.smp_health_context_source.split("/", 2)
+    path = settings.smp_health_context_file
+    try:
+        async with (
+            aiohttp.ClientSession(
+                headers={
+                    "Authorization": f"Bearer {os.environ.get('GITHUB_PAT', '').strip()}",
+                    "Accept": "application/vnd.github.raw+json",
+                },
+                timeout=aiohttp.ClientTimeout(total=20),
+            ) as session,
+            session.get(f"{GITHUB_API}/repos/{owner}/{repository}/contents/{source}") as response,
+        ):
+            response.raise_for_status()
+            text = (await response.text(encoding="utf-8")).replace("\r\n", "\n").strip()
+        if not text:
+            raise ValueError("the file is empty")
+        await asyncio.to_thread(_replace_file, path, text + "\n")
+    except (aiohttp.ClientError, TimeoutError, OSError, ValueError) as error:
+        LOGGER.warning(
+            "SMP context was not updated from %s, using the saved file: %s",
+            settings.smp_health_context_source,
+            getattr(error, "status", None) or type(error).__name__,
+        )
+
+
+def _replace_file(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.new")
+    temporary.write_text(text, encoding="utf-8")
+    temporary.replace(path)
 
 
 def load_smp_context(path: Path) -> str:
@@ -192,9 +231,12 @@ DATA ACCESS
   error is not an outage: shorten the period or write "not checked" for it and go on.
 
 STEP 1. IS THE ALERT REAL? (every alert, in this order)
-1. Recompute the actual value from the card (both 7-day averages for a "7-day average" alert). The
-   "usually about" value belongs to the detector: take it from the alert. A difference above 2% is
-   DATA ISSUE when the card has a lag (context section 3), otherwise COULD NOT VERIFY; stop there.
+1. Recompute the value of the alert day from the card. The "usually about" value belongs to the
+   detector: take it from the alert. A difference above 2% in the day's value is DATA ISSUE when the
+   card has a lag (context section 3), otherwise COULD NOT VERIFY; stop there.
+   For a "7-day average" alert also recompute both averages over calendar days. If the day's value
+   matches but the percentage does not, do not stop and do not answer COULD NOT VERIFY: give both
+   percentages in **Alert**, use your own and go on with the steps below.
 2. Completeness: is the alert day complete, are there missing days, did every series of the card
    fall together? If the day is incomplete: DATA ISSUE, and say whether the last complete day is \
 normal.
@@ -344,6 +386,7 @@ class SmpHealthResponder:
         )
         try:
             agent_metabase_environment(AGENT_NAME)
+            await refresh_smp_context(self.settings)
             context = await asyncio.to_thread(
                 load_smp_context, self.settings.smp_health_context_file
             )

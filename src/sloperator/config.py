@@ -140,6 +140,7 @@ class Settings:
     smp_health_test_channel: str = ""
     smp_health_mention_users: tuple[str, ...] = ()
     smp_health_context_file: Path = DEFAULT_SMP_HEALTH_CONTEXT_FILE
+    smp_health_context_source: str = ""
     alert_dashboard_detector_src: Path = Path(
         "/home/egor/projects/analytics-tools/metabase-anomaly-detector/src"
     )
@@ -301,6 +302,7 @@ class Settings:
             os.environ.get("SMP_HEALTH_CONTEXT_FILE", "").strip()
             or agent_workspace / DEFAULT_SMP_HEALTH_CONTEXT_FILE
         ).expanduser()
+        smp_health_context_source = os.environ.get("SMP_HEALTH_CONTEXT_SOURCE", "").strip()
         alert_dashboard_detector_src = Path(
             os.environ.get(
                 "ALERT_DASHBOARD_DETECTOR_SRC",
@@ -527,6 +529,10 @@ class Settings:
             raise ConfigurationError("SMP_HEALTH_TEST_CHANNEL must be a Slack conversation ID")
         if any(re.fullmatch(r"[UW][A-Z0-9]+", user) is None for user in smp_health_mention_users):
             raise ConfigurationError("SMP_HEALTH_MENTION_USERS must be Slack user IDs")
+        if smp_health_context_source and not re.fullmatch(
+            r"[\w.-]+/[\w.-]+/[\w./-]+", smp_health_context_source
+        ):
+            raise ConfigurationError("SMP_HEALTH_CONTEXT_SOURCE must be owner/repository/path")
         if smp_health_test_channel == smp_health_alert_channel:
             raise ConfigurationError(
                 "SMP_HEALTH_TEST_CHANNEL must differ from SMP_HEALTH_ALERT_CHANNEL"
@@ -641,6 +647,7 @@ class Settings:
             smp_health_test_channel=smp_health_test_channel,
             smp_health_mention_users=smp_health_mention_users,
             smp_health_context_file=smp_health_context_file,
+            smp_health_context_source=smp_health_context_source,
             alert_dashboard_detector_src=alert_dashboard_detector_src,
             alert_dashboard_id=alert_dashboard_id,
             alert_dashboard_collection=alert_dashboard_collection,

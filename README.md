@@ -178,7 +178,9 @@ Two things must be on the server, otherwise the thread gets `AI check did not ru
 - The SMP context file, `local_data/smp_health/smp_context.md` in the agent workspace
   (`SMP_HEALTH_CONTEXT_FILE` overrides it). It is read at every launch, so an update needs no
   restart. Keep its first line as `Last updated: 15 Dec 2026 (Name)`: after 14 days the answer
-  says that the context is old.
+  says that the context is old. With `SMP_HEALTH_CONTEXT_SOURCE=owner/repository/path` the file
+  is first copied from the default branch of that GitHub repository, read with the `GITHUB_PAT`
+  of the agent workspace. If GitHub does not answer or the file is empty, the saved one is used.
 
 To run a saved report (save the Slack message text to a file), always in the test destination:
 

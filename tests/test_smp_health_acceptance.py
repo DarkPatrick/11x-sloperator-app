@@ -19,6 +19,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 from slack_sdk.errors import SlackApiError
 
 from sloperator.admin import _slack_trigger_definitions
@@ -570,6 +572,48 @@ async def test_routing_mentions_people_only_in_live_mode(
     assert NOT_RUN in notice
 
 
+@pytest.mark.parametrize(
+    ("status", "body", "updated"),
+    [
+        (200, "Last updated: 16 Dec 2026 (Analyst)\r\nNew facts.\n", True),
+        (200, " \n", False),
+        (404, "Not Found", False),
+        (500, "Server Error", False),
+    ],
+)
+async def test_routing_context_comes_from_the_github_file(
+    tmp_path: Path,
+    slack: FakeSlack,
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    body: str,
+    updated: bool,
+) -> None:
+    seen: list[tuple[str, str | None, str | None]] = []
+
+    async def contents(request: web.Request) -> web.Response:
+        headers = request.headers
+        seen.append((request.path, headers.get("Authorization"), headers.get("Accept")))
+        return web.Response(text=body, status=status)
+
+    app = web.Application()
+    app.router.add_get("/{path:.*}", contents)
+    monkeypatch.setenv("GITHUB_PAT", "github-token-value")
+    settings = _settings(tmp_path, smp_health_context_source="owner/repo/context/smp.md")
+    agent = _fake_agent()
+    async with TestServer(app) as server:
+        api = str(server.make_url("")).rstrip("/")
+        monkeypatch.setattr("sloperator.smp_health.GITHUB_API", api)
+        await SmpHealthResponder(settings, _store(settings), agent).handle(_event(), slack)
+
+    path = "/repos/owner/repo/contents/context/smp.md"
+    assert seen == [(path, "Bearer github-token-value", "application/vnd.github.raw+json")]
+    prompt = agent.submit.await_args.kwargs["text"]
+    expected = "Last updated: 16 Dec 2026 (Analyst)\nNew facts." if updated else CONTEXT.strip()
+    assert expected in prompt
+    assert settings.smp_health_context_file.read_text(encoding="utf-8").strip() == expected
+
+
 def test_settings_mention_users(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     loaded = _load_settings(monkeypatch, tmp_path, {"MENTION_USERS": "U0ANALYST01, U0ANALYST02"})
     assert loaded.smp_health_mention_users == ("U0ANALYST01", "U0ANALYST02")
@@ -1111,7 +1155,7 @@ SMP_SETTINGS = ("MODE", "ALERT_CHANNEL", "BOT_ID", "TIMEOUT_SECONDS", "TEST_CHAN
 def _load_settings(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, values: dict[str, str]
 ) -> Settings:
-    for name in (*SMP_SETTINGS, "CONTEXT_FILE", "MENTION_USERS"):
+    for name in (*SMP_SETTINGS, "CONTEXT_FILE", "MENTION_USERS", "CONTEXT_SOURCE"):
         monkeypatch.delenv(f"SMP_HEALTH_{name}", raising=False)
     for name, value in {
         "SLACK_USER_ID": "UOWNER",
@@ -1168,6 +1212,7 @@ def test_settings_load(
         {"TEST_CHANNEL": SMP_CHANNEL},
         {"TEST_CHANNEL": "#smp-analytics-monitoring"},
         {"MENTION_USERS": "U0ANALYST01,@analyst"},
+        {"CONTEXT_SOURCE": "context/smp.md"},
         {"TEST_CHANNEL": "C0OTHER0001", "ALERT_CHANNEL": "C0OTHER0001"},
     ],
     ids=lambda values: "-".join(values),

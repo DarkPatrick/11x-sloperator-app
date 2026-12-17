@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +34,7 @@ AGENT_NAME = "smp-health/slack"
 REPORT_MARKER = "SMP General Dashboard"
 MAX_ALERTS = 5
 CONTEXT_MAX_AGE_DAYS = 14
+GITHUB_API = "https://api.github.com"
 ROOT_TEXT_LIMIT = 35_000  # Slack cuts a message at 40,000 characters without a note.
 SLACK_ERRORS = (SlackClientError, aiohttp.ClientError, TimeoutError)
 RED = (":red_circle:", "🔴")
@@ -80,6 +82,43 @@ def parse_critical_smp_metrics(text: str) -> list[SmpCriticalMetric]:
             in_critical_section = heading["name"].strip().casefold() == "new, critical"
             title = url = ""
     return selected
+
+
+async def refresh_smp_context(settings: Settings) -> None:
+    """Copy the file from the GitHub default branch into the context file, or keep the saved one."""
+    if not settings.smp_health_context_source:
+        return
+    owner, repository, source = settings.smp_health_context_source.split("/", 2)
+    path = settings.smp_health_context_file
+    try:
+        async with (
+            aiohttp.ClientSession(
+                headers={
+                    "Authorization": f"Bearer {os.environ.get('GITHUB_PAT', '').strip()}",
+                    "Accept": "application/vnd.github.raw+json",
+                },
+                timeout=aiohttp.ClientTimeout(total=20),
+            ) as session,
+            session.get(f"{GITHUB_API}/repos/{owner}/{repository}/contents/{source}") as response,
+        ):
+            response.raise_for_status()
+            text = (await response.text(encoding="utf-8")).replace("\r\n", "\n").strip()
+        if not text:
+            raise ValueError("the file is empty")
+        await asyncio.to_thread(_replace_file, path, text + "\n")
+    except (aiohttp.ClientError, TimeoutError, OSError, ValueError) as error:
+        LOGGER.warning(
+            "SMP context was not updated from %s, using the saved file: %s",
+            settings.smp_health_context_source,
+            getattr(error, "status", None) or type(error).__name__,
+        )
+
+
+def _replace_file(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.new")
+    temporary.write_text(text, encoding="utf-8")
+    temporary.replace(path)
 
 
 def load_smp_context(path: Path) -> str:
@@ -344,6 +383,7 @@ class SmpHealthResponder:
         )
         try:
             agent_metabase_environment(AGENT_NAME)
+            await refresh_smp_context(self.settings)
             context = await asyncio.to_thread(
                 load_smp_context, self.settings.smp_health_context_file
             )

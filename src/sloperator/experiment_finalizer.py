@@ -51,6 +51,9 @@ FAILURE_PREFIXES = (
 )
 TRANSIENT_CLICKHOUSE_RETRY_DELAYS = (30, 90, 180)
 PENDING_TRIALS_SMALL_COUNT_LIMIT = 10
+# A client + segment with fewer members than this (summed across variations) is "empty": its
+# maturity is unreadable, so the empty-segment rule leaves it out of the pending-trials gate.
+EMPTY_SEGMENT_MEMBER_LIMIT = 100
 MATURITY_FORECAST_COMMENT_PREFIX = "Прогноз готовности к итогам:"
 MATURITY_FORECAST_RESULT_PREFIX = "MATURITY_FORECAST:"
 QUEUE_FORECAST_RESULT_PREFIX = "QUEUE_FORECAST:"
@@ -165,14 +168,17 @@ Selection rules:
    when the latest calculation-log entry is successful, no later failed attempt or later partial
    table rewrite exists, the installed calculator commit and effective configuration have not
    changed, and every expected result/stat/funnel and raw-users table has complete coverage for the
-   current clients, segments, variations, and actual end date. All table watermarks must belong to
+   current clients, segments, variations, and actual end date (a client + segment that is empty
+   under the empty-segment rule below does not make that coverage incomplete). All table
+   watermarks must belong to
    that successful calculation window. A same-day `updated_at` value by itself is not proof: mixed
    old/new rows or rows touched after the success marker make the cache unverifiable. If all these
    checks pass, use those rows and do not invoke the calculator. Otherwise recalculate once using
    the queued calculation procedure below and verify the fresh rows.
    Never determine eligibility from stale cached results, partial results, or merely same-day rows.
    Apply a strict, fail-closed pending-trials gate to that candidate. Evaluate every configured
-   client and segment independently across all of its applicable variation rows. That client +
+   client and segment independently across all of its applicable variation rows, except a client +
+   segment that is empty under the empty-segment rule below. That client +
    segment passes when either (a) `pending trials, %` is present and strictly below 5% in every
    variation, or (b) fresh `pending_trial_cnt` and `access_trial_cnt` rows are present for every
    variation and the sum of `pending_trial_cnt` across those variations is strictly below
@@ -194,10 +200,45 @@ Selection rules:
    every candidate in the pool has
    been checked and excluded may you return exactly `{NO_OP_NOTIFICATION}` and nothing else. Do not
    treat this expected no-op as an error.
+   Empty-segment rule: a client + segment is empty when the calculation shows fewer than
+   {EMPTY_SEGMENT_MEMBER_LIMIT} members summed across all variations of that client + segment. That
+   covers no data (no rows at all for that client + segment in the results/stats tables, or rows
+   whose member count is 0) and too few members (rows whose summed member count is
+   1-{EMPTY_SEGMENT_MEMBER_LIMIT - 1}). The rule covers every client + segment the calculation is
+   expected to produce, including the calculator's automatic slice segments (for example
+   `Paid - ios`); slices of an empty segment are empty too. A client + segment counts as empty only
+   when all of the following hold; if any of them fails, it is not empty but unverifiable, its
+   absent rows are missing data, and the candidate is excluded exactly as above:
+   (i) the calculation that counts: for selection under this rule, the rule-9 re-check and the
+   preparation pass (publication), a verified successful fresh calculation of the current calendar
+   date, as this rule already requires; only for forecasts that read existing rows and never
+   calculate (the upcoming-queue forecast, and the maturity forecast where it reads existing rows),
+   the latest successful calculation of any date is enough;
+   (ii) read-time guard: when the rows are read, no calculation of that experiment is queued or
+   running in the calculator API, and the latest calculation-log entry of the experiment is still
+   that successful calculation, with nothing later failed or partially rewriting the tables;
+   (iii) at least one other segment of the same client has complete rows for every variation in
+   that same calculation;
+   (iv) the member count is verified: when the segment has rows, from its stats `members` rows;
+   when it has no rows, the count is zero only while (ii) and (iii) hold and the calculation's raw
+   users for that client + segment, read under the same guard, hold fewer than
+   {EMPTY_SEGMENT_MEMBER_LIMIT} users. Absent rows without that guard are never read as zero.
+   Effect: an empty client + segment is left out of the pending-trials gate, does not make the
+   cache-coverage check of this rule incomplete, is skipped by the rule-9 re-check, and is not
+   evaluated by the maturity forecast or the upcoming-queue forecast. It is never the limiting
+   client + segment of a forecast comment and never makes a forecast unknown. Every client must
+   keep at least one non-empty segment (normally `Total`) that passes the gate on its own data; if
+   every segment of a client is empty, that client fails the gate as missing data and the
+   candidate is excluded. The rule ignores a whole client + segment only: a missing or null row for
+   one variation or bandit arm inside a non-empty segment still fails closed, and bandit clients
+   (`... BANDIT`) follow the same per-client + segment rule. Ignoring an empty segment is not a
+   pending-trials pass for it, and the small-count exception caveat does not apply to it. Each pass
+   applies this rule to its own fresh evidence, never to another pass's conclusion.
 9. Immediately before any finalisation or publication write, re-fetch the rule-1 allowlists and
    experiment title and re-check both domain gates from rule 1, the actual end
    timestamp/client classification and age gate, the admin/page conditions, and the strict
-   pending-trials gate against the same fresh calculation. If the experiment is no longer
+   pending-trials gate against the same fresh calculation, skipping a client + segment that is
+   empty under the empty-segment rule of rule 8. If the experiment is no longer
    eligible, make no finalisation or publication writes and return exactly `{NO_OP_NOTIFICATION}`
    and nothing else. The reviewer-selection pass has one separately defined exception for an
    idempotent maturity forecast on an ineligible Results task. Keep filter/audit details internal.
@@ -215,7 +256,11 @@ Pending-trials maturity forecast for reviewer selection only:
   recompute the remaining pending trials from the row-level expected-charge timestamps. The
   forecast date is the first scheduled run on which every client + segment is expected to pass the
   production gate: either every applicable variation is strictly below 5%, or that client +
-  segment's summed pending count is strictly below {PENDING_TRIALS_SMALL_COUNT_LIMIT}. Also compute
+  segment's summed pending count is strictly below {PENDING_TRIALS_SMALL_COUNT_LIMIT}. A client +
+  segment that is empty under the empty-segment rule of rule 8 is not evaluated, is never the
+  limiting client + segment, and never makes the forecast unknown; where this forecast reads
+  existing rows instead of a fresh calculation, the rule's latest successful calculation of any
+  date applies, under its read-time guard. Also compute
   the first scheduled date when every variation is strictly below 5% if the small-count exception
   makes eligibility earlier. If row-level timestamps or denominators are missing, unverifiable or
   contradict the fresh calculation (for example a segment larger than its Total, or a re-run that
@@ -289,8 +334,11 @@ Upcoming-queue forecast (a dated Jira annotation on the next Results task to be 
   Experiment design; with neither verifiable the experiment gets no date and no write; (b) that
   end plus the rule-3 age threshold; (c) for an ended experiment with existing fresh rows, the
   pending-trials eligibility date computed as in the maturity forecast (row-level
-  `first_charge_expected_dt` against the strict gate of rule 8). When (c) cannot be computed the
-  date is the earliest possible one and the comment says "не раньше".
+  `first_charge_expected_dt` against the strict gate of rule 8). Item (c) leaves out every client +
+  segment that is empty under the empty-segment rule of rule 8; because this forecast reads
+  existing rows only, the latest successful calculation of any date is enough for that, under the
+  rule's read-time guard and with another segment of the same client complete. When (c) cannot be
+  computed the date is the earliest possible one and the comment says "не раньше".
 - Take date: simulate the scheduled runs (weekdays, 12:00 Asia/Nicosia) from the next one on.
   Each run takes exactly one task: the oldest-ended experiment whose earliest eligibility has
   passed (running experiments ordered by planned end). The first task the simulation takes is
@@ -535,6 +583,10 @@ an already selected and started task: In Progress on that exact task is expected
 it ineligible. Do not walk the pool or select another experiment. Revalidate its domain (rule 1),
 age, segment, iteration, and fresh maturity evidence; fail if any gate changed. Reuse this run's
 verified fresh calculation; recalculate only if freshness cannot be established.
+Re-apply the empty-segment rule to this pass's own fresh evidence: a segment the reviewer ignored
+that now has {EMPTY_SEGMENT_MEMBER_LIMIT} or more members goes through the normal pending-trials
+gate and gets no note, and a failed gate fails this pass with no publication; a segment that is
+empty now is ignored and gets the Validity check note below.
 Fetch only the authoritative project page ID supplied below. Do not search, enumerate, fetch, or
 publish another Confluence page. If it does not match the experiment and task, fail explicitly.
 
@@ -570,7 +622,10 @@ Execution for the selected experiment:
    calculation is still fresh. Wait for each calculation to finish and verify fresh successful rows
    in every expected result/stat/funnel and raw users table before continuing. Do not silently use
    stale results. If the calculation fails, is lost, runs past the limit, or the API or the bridge
-   is unreachable, stop without publishing partial итогов and report the exact failure.
+   is unreachable, stop without publishing partial итогов and report the exact failure. When a
+   calculation or verification read fails inside ClickHouse (including a calculator-API
+   calculation whose error comes from ClickHouse), name ClickHouse in the failure reason and quote
+   the exception class and message verbatim.
 3. Run the complete Results → Insights → Decision / Next steps pipeline in this exact order. The
    layout of the block is the project page standard in the ug-ai-analyst repository:
    `context/project-page/results.md` (what each part holds) and `context/project-page/handoff.md`
@@ -589,6 +644,13 @@ Execution for the selected experiment:
       the standard's format: main conclusions, the collapsed `Validity check` and `Concurrent
       experiments check`, then at most 5 question blocks, the first always `Expected vs actual`,
       each exactly Question → Answer → one piece of evidence (`--stage insights`).
+      In the `Validity check`, for each client + segment ignored under the empty-segment rule,
+      write one English line in exactly this form:
+      `Segment "<segment>" on <client>: no data (<reason>); not used in the maturity check.`
+      `<reason>` is `no rows`, or `<N> members` for a segment that has rows (the calculator
+      tables still show its numbers; never edit those library-generated tables for this).
+      Slices of an ignored segment get no line of their own; write no line when nothing was
+      ignored.
    d. Only after Insights are present, write Decision (its Summary opens with
       `Decision (proposed by AI): …`) and Next steps as its own section after Insights, every bullet
       resting on a finding published in Insights or its Validity check (`--stage decision`).
@@ -717,7 +779,10 @@ Fresh calculation procedure used to establish candidate maturity:
    calculation is still fresh. Wait for each calculation to finish and verify fresh successful rows
    in every expected result/stat/funnel and raw users table before continuing. Do not silently use
    stale results. If the calculation fails, is lost, runs past the limit, or the API or the bridge
-   is unreachable, stop without publishing partial итогов and report the exact failure.
+   is unreachable, stop without publishing partial итогов and report the exact failure. When a
+   calculation or verification read fails inside ClickHouse (including a calculator-API
+   calculation whose error comes from ClickHouse), name ClickHouse in the failure reason and quote
+   the exception class and message verbatim.
 
 Only after a candidate passes every gate, start its exact Results task:
 {REVIEWER_START_POLICY}
@@ -894,6 +959,22 @@ def is_transient_clickhouse_failure(text: str) -> bool:
             "query with id" in normalized
             and "is already running" in normalized
         )
+    ):
+        return True
+    # A ClickHouse distributed DDL timeout (code 159 on a DDL task). These are ClickHouse server
+    # messages only, so no extra ClickHouse word is needed; the setting name alone also covers
+    # the newer "Watching task ... distributed_ddl_task_timeout" wording. A plain query timeout
+    # (TIMEOUT_EXCEEDED without a DDL task) stays non-transient: it means a too-heavy query.
+    if "distributed_ddl_task_timeout" in normalized or (
+        "distributed ddl task" in normalized
+        and ("timeout_exceeded" in normalized or "code: 159" in normalized)
+    ):
+        return True
+    has_clickhouse_evidence = "clickhouse" in normalized or "db::exception" in normalized
+    # A broken HTTP read is a generic urllib3 message (Confluence, Jira and Slack raise it too),
+    # so it counts only with ClickHouse evidence.
+    if has_clickhouse_evidence and (
+        "incompleteread" in normalized or "connection broken" in normalized
     ):
         return True
     if "clickhouse" not in normalized:

@@ -6,9 +6,11 @@ import asyncio
 import datetime as dt
 import json
 import logging
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 LOGGER = logging.getLogger(__name__)
 
@@ -112,12 +114,77 @@ def parse_usage(text: str) -> ClaudeUsage:
     )
 
 
-async def read_usage(
-    cli: Path, *, model: str = "claude-opus-5-5", cwd: Path = Path("/tmp")
-) -> ClaudeUsage:
+def _used_percent(utilization: object) -> int:
+    if isinstance(utilization, (int, float)) and not isinstance(utilization, bool):
+        share = min(max(utilization, 0), 1)
+        if not math.isnan(share):
+            return round(share * 100)
+    raise ClaudeUsageError("Claude rate limit event has no usable percentage")
+
+
+def _reset_text(timestamp: object) -> str:
+    """Format a Unix time like `/usage` does, or return an empty text when it is unusable."""
+    if not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool):
+        return ""
+    try:
+        reset = dt.datetime.fromtimestamp(timestamp, dt.UTC)
+    except (OverflowError, OSError, ValueError):
+        return ""
+    clock = f"{reset:%I:%M%p}".lstrip("0").replace(":00", "").lower()
+    return f"{reset:%b} {reset.day}, {clock} (UTC)"
+
+
+def parse_rate_limit_events(stdout: str) -> ClaudeUsage:
+    """Read both limits from the last rate_limit_event of a stream-json answer."""
+    info: Any = None
+    for line in stdout.splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and record.get("type") == "rate_limit_event":
+            info = record.get("rate_limit_info")
+    if not isinstance(info, dict):
+        raise ClaudeUsageError("Claude returned no rate limit event")
+    reported = info.get("unifiedWindows")
+    windows = {
+        name: window
+        for name in ("five_hour", "seven_day")
+        if isinstance(reported, dict) and isinstance(window := reported.get(name), dict)
+    }
+    refused = info.get("status") == "rejected"
+    refused_window = info.get("rateLimitType") if refused else None
+    if (
+        refused
+        and refused_window not in ("five_hour", "seven_day")
+        and all(window.get("status") != "rejected" for window in windows.values())
+    ):
+        raise ClaudeUsageError("Claude refused the request on an unknown limit")
+
+    def read_window(name: str) -> tuple[int, str]:
+        if name not in windows and not refused:
+            raise ClaudeUsageError("Claude rate limit event has no session or weekly limit")
+        window = windows.get(name, {})
+        # A window left out of a refusal is unknown, so it must not look free.
+        exhausted = name not in windows or window.get("status") == "rejected"
+        reset = _reset_text(window.get("resetsAt"))
+        if name == refused_window:
+            exhausted = True
+            reset = reset or _reset_text(info.get("resetsAt"))
+        return 100 if exhausted else _used_percent(window.get("utilization")), reset
+
+    session, session_reset = read_window("five_hour")
+    week, week_reset = read_window("seven_day")
+    if not week_reset and ("seven_day" in windows or refused_window == "seven_day"):
+        raise ClaudeUsageError("Claude rate limit event has no weekly reset")
+    return ClaudeUsage(session, week, session_reset, week_reset)
+
+
+async def _run_cli(cli: Path, *args: str, cwd: Path) -> tuple[int | None, bytes, bytes]:
+    """Run one CLI command; a timeout or cancellation kills it and propagates."""
     process = await asyncio.create_subprocess_exec(
-        str(cli), "-p", "--model", model, "--output-format", "json", "/usage",
-        cwd=str(cwd), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        str(cli), *args, cwd=str(cwd), stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     try:
         stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=90)
@@ -126,7 +193,47 @@ async def read_usage(
             process.kill()
         await process.wait()
         raise
-    if process.returncode != 0:
+    return process.returncode, stdout, stderr
+
+
+async def _uses_long_lived_token(cli: Path, *, cwd: Path) -> bool:
+    """Tell whether the CLI is authorized by a token; an unreadable status means it is not."""
+    try:
+        returncode, stdout, _ = await _run_cli(cli, "auth", "status", cwd=cwd)
+        status = json.loads(stdout)
+    except (TimeoutError, ValueError):
+        return False
+    return (
+        returncode == 0 and isinstance(status, dict) and status.get("authMethod") == "oauth_token"
+    )
+
+
+async def _read_token_usage(cli: Path, *, cwd: Path) -> ClaudeUsage:
+    """Read the limits from a minimal request: `/usage` is empty under a long-lived token."""
+    returncode, stdout, _ = await _run_cli(
+        cli, "-p", "--model", "claude-haiku-4-5", "--tools", "", "--system-prompt", "Reply: ok",
+        "--no-session-persistence", "--output-format", "stream-json", "--verbose", "ok", cwd=cwd,
+    )
+    try:
+        # A refused request exits with an error but still reports the limits.
+        return parse_rate_limit_events(stdout.decode(errors="replace"))
+    except ClaudeUsageError as error:
+        # The CLI's own output may carry secrets, so only the exit code is reported.
+        diagnostic = f"exit code {returncode}"
+        LOGGER.error("Claude limits request failed: %s; diagnostic=%s", error, diagnostic)
+        raise ClaudeUsageError(f"{error} ({diagnostic})", diagnostic=diagnostic) from error
+
+
+async def read_usage(
+    cli: Path, *, model: str = "claude-opus-5-5", cwd: Path = Path("/tmp")
+) -> ClaudeUsage:
+    """Read the subscription limits the way the CLI's current authorization allows."""
+    if await _uses_long_lived_token(cli, cwd=cwd):
+        return await _read_token_usage(cli, cwd=cwd)
+    returncode, stdout, stderr = await _run_cli(
+        cli, "-p", "--model", model, "--output-format", "json", "/usage", cwd=cwd
+    )
+    if returncode != 0:
         diagnostic = usage_diagnostic(stderr.decode(errors="replace"))
         error = ClaudeUsageError(
             f"Claude /usage failed: {stderr.decode(errors='replace')[-500:]}",

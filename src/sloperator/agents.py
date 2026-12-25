@@ -1113,11 +1113,16 @@ def infrastructure_failure_notice(detail: str, owner_user_id: str) -> str:
 
 def authentication_failure_notice(provider: str, owner_user_id: str) -> str:
     """Build an actionable, provider-specific Slack alert for the operator."""
-    command = "claude auth login" if provider == "claude" else "codex login"
+    command = "`codex login`"
+    if provider == "claude":
+        command = (
+            "`claude auth login` (если бот работает по долгосрочному токену, создайте новый "
+            "через `claude setup-token` и замените старый)"
+        )
     label = "Claude" if provider == "claude" else "Codex"
     return (
         f"<@{owner_user_id}> ⚠️ {label} потерял авторизацию, поэтому агент остановлен сразу "
-        f"без повторных попыток. Выполните `{command}`, проверьте вход и запустите задачу повторно."
+        f"без повторных попыток. Выполните {command}, проверьте вход и запустите задачу повторно."
     )
 
 

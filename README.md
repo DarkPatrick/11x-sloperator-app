@@ -312,6 +312,19 @@ sandboxed network access. Agent processes never bypass approval or sandbox contr
 The automatic repository updater and agent processes share an exclusive Git lock so
 they cannot modify the working tree concurrently.
 
+### Claude authorization
+
+The bot works with the interactive login (`claude auth login`) or with a long-lived token. Create
+the token with `claude setup-token` and install it as `CLAUDE_CODE_OAUTH_TOKEN` in the `env` block
+of the service user's `~/.claude/settings.json` (mode 600). Do not put it in the systemd
+environment: Claude Code strips that variable from the commands its agents run, so nested `claude`
+sessions (code tasks, dbt review) would silently fall back to the old login.
+
+The token overrides the login and spends the same subscription limits. With it `/usage` shows no
+limits, so the bot reads them from the `rate_limit_event` of a tiny haiku request; all quota gates
+work the same in both modes. `claude auth status` decides the mode before every read. Removing the
+entry returns to the login. The token lasts a year and must be renewed by hand.
+
 ## Scheduled jobs across restarts
 
 The embedded scheduler loops start right after Slack Socket Mode connects, before the startup

@@ -5,7 +5,9 @@
 It sends short deterministic summaries (no summarization agent), keeps evidence
 on the server, and reports Claude `/usage` in a separate post in each UTC
 half-hour slot. The first report is sent on enablement. Slot state survives
-restarts. Unavailable quota is reported as unknown, never as zero.
+restarts. Unavailable quota is reported as unknown, never as zero. Under a long-lived token
+`/usage` shows no limits, so the same percentages come from the `rate_limit_event` of a tiny
+haiku request (see "Claude authorization" in the README).
 
 ## Coverage
 

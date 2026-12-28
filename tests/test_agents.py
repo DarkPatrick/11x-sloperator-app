@@ -47,7 +47,7 @@ from sloperator.agents import (
 )
 from sloperator.automated_session_policy import AUTOMATED_RESPONSE_STYLE
 from sloperator.config import Settings
-from sloperator.store import EventStore
+from sloperator.store import AgentSession, EventStore
 
 
 def test_claude_initial_instruction_references_claude_md() -> None:
@@ -355,6 +355,81 @@ def test_agent_service_retry_delays_grow_to_one_hour() -> None:
 )
 def test_provider_authentication_failures_are_recognized(detail: str) -> None:
     assert is_authentication_failure(detail)
+
+
+def make_claude_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, response: tuple[int, str, str]
+) -> tuple[Settings, AgentSession, AsyncMock]:
+    """Prepare one Claude session whose CLI process ends with the given response."""
+    process = AsyncMock(return_value=response)
+    monkeypatch.setattr("sloperator.agents._run_process", process)
+    database = tmp_path / "events.sqlite3"
+    store = EventStore(database)
+    store.initialize()
+    store.create_agent_session("C123", "100.1", "claude", "claude-opus-5-5", "s1")
+    store.cancel_agent_turn("C123", "100.1")
+    session = store.get_agent_session("C123", "100.1")
+    assert session is not None
+    settings = Settings(
+        slack_user_id="UOWNER",
+        bot_token="xoxb-test",
+        app_token="xapp-test",
+        database_path=database,
+        agent_workspace=tmp_path,
+    )
+    return settings, session, process
+
+
+@pytest.mark.parametrize(
+    "answer",
+    (
+        "Airflow rejects the bridge login: 401 Unauthorized.",
+        "ClickHouse rejected the login: Code 516 AUTHENTICATION_FAILED.",
+        "Yesterday's log says: No conversation found with session ID: old-session",
+    ),
+)
+async def test_successful_claude_answer_may_quote_a_login_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answer: str
+) -> None:
+    stdout = json.dumps(
+        {"subtype": "success", "is_error": False, "result": answer, "session_id": "s1"}
+    )
+    settings, session, process = make_claude_run(monkeypatch, tmp_path, (0, stdout, ""))
+
+    result = await run_claude(
+        settings, session, "Audit the logs", ActiveAgentRun("claude"), force_resume=True
+    )
+
+    assert result.text == answer
+    process.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "response",
+    (
+        (1, "", "Not logged in. Please run /login"),
+        (0, "Not logged in. Please run /login", ""),
+        (
+            1,
+            json.dumps({"is_error": True, "result": "Failed to authenticate", "session_id": "s1"}),
+            "",
+        ),
+        (
+            0,
+            json.dumps({"is_error": True, "result": "Failed to authenticate", "session_id": "s1"}),
+            "",
+        ),
+    ),
+)
+async def test_failed_claude_run_still_reports_a_lost_login(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, response: tuple[int, str, str]
+) -> None:
+    settings, session, _ = make_claude_run(monkeypatch, tmp_path, response)
+
+    with pytest.raises(AgentAuthenticationError):
+        await run_claude(
+            settings, session, "Audit the logs", ActiveAgentRun("claude"), force_resume=True
+        )
 
 
 async def test_agent_service_errors_retry_with_progressive_backoff(

@@ -1097,6 +1097,17 @@ def is_authentication_failure(detail: str) -> bool:
     return any(marker in normalized for marker in AUTH_FAILURE_MARKERS)
 
 
+def _claude_run_succeeded(return_code: int, stdout: str) -> bool:
+    """Whether the CLI itself reported success, whatever its answer quotes."""
+    if return_code != 0:
+        return False
+    try:
+        payload = json.loads(stdout)
+    except json.JSONDecodeError:
+        return False
+    return isinstance(payload, dict) and not payload.get("is_error")
+
+
 def is_infrastructure_failure(detail: str) -> bool:
     normalized = detail.casefold()
     return any(marker in normalized for marker in INFRASTRUCTURE_FAILURE_MARKERS)
@@ -1202,12 +1213,15 @@ async def _run_claude(
     diagnostic = f"{stdout}\n{stderr}"
     if return_code != 0 and is_lock_failure(stderr):
         raise AgentLaunchError(f"Claude was not started: {_tail(stderr)}")
-    if is_authentication_failure(diagnostic):
-        raise AgentAuthenticationError("claude", _tail(diagnostic))
-    if not new_session and "no conversation found with session id" in diagnostic.casefold():
-        raise AgentSessionNotFoundError(
-            f"Claude session {session_id} no longer exists"
-        )
+    # A successful answer may quote a login error of another service (ClickHouse, Airflow).
+    # Only a failed run says anything about Claude's own login or session.
+    if not _claude_run_succeeded(return_code, stdout):
+        if is_authentication_failure(diagnostic):
+            raise AgentAuthenticationError("claude", _tail(diagnostic))
+        if not new_session and "no conversation found with session id" in diagnostic.casefold():
+            raise AgentSessionNotFoundError(
+                f"Claude session {session_id} no longer exists"
+            )
     try:
         payload = json.loads(stdout)
     except json.JSONDecodeError as error:

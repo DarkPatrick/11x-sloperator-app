@@ -522,7 +522,8 @@ async def serve() -> None:
         raise RuntimeError("SLOPERATOR_LOG_CHANNEL is required")
     collector = OperationsCollector(
         settings,
-        ObservedSlackClient(token=settings.bot_token),
+        # The log is not addressed to anyone: a name in an event must not become a mention.
+        ObservedSlackClient(token=settings.bot_token, resolve_mentions=False),
         channel,
     )
     task = asyncio.create_task(collector.run())

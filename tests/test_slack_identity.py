@@ -173,6 +173,39 @@ async def test_observed_client_resolves_before_every_message_delivery(monkeypatc
     assert api_call.await_args.kwargs["json"]["text"] == "<@U1>"
 
 
+async def test_operations_log_never_turns_names_into_mentions(monkeypatch) -> None:
+    from sloperator import operations_log
+
+    api_call = AsyncMock(return_value={"channel": "CLOG", "ts": "1.1"})
+    resolve = AsyncMock(side_effect=lambda _client, payload: {**payload, "text": "<@U1>"})
+    monkeypatch.setattr(AsyncWebClient, "api_call", api_call)
+    monkeypatch.setattr("sloperator.operations_slack.resolve_payload_mentions", resolve)
+    monkeypatch.setattr("sloperator.operations_slack.emit_runtime", lambda *args: None)
+    monkeypatch.setenv("SLOPERATOR_LOG_CHANNEL", "CLOG")
+    monkeypatch.setattr(
+        operations_log.Settings,
+        "from_environment",
+        lambda: SimpleNamespace(bot_token="xoxb-test"),
+    )
+
+    class Collector:
+        def __init__(self, _settings, client, channel) -> None:
+            self.client, self.channel = client, channel
+
+        async def run(self) -> None:
+            await self.client.chat_postMessage(
+                channel=self.channel, text="failed model(s) not owned by Jon Sample"
+            )
+
+    monkeypatch.setattr(operations_log, "OperationsCollector", Collector)
+
+    await operations_log.serve()
+
+    resolve.assert_not_awaited()
+    sent = api_call.await_args.kwargs["json"]["text"]
+    assert sent == "failed model(s) not owned by Jon Sample"
+
+
 def test_default_aliases_path_prefers_env_then_working_directory(tmp_path, monkeypatch) -> None:
     from sloperator import slack_identity
 
